@@ -108,7 +108,7 @@ class OwnerOperatingPolicy:
         return all({key:value for key,value in unit.items() if key!='id'} in templates
                    for unit in proposal['units'])
 
-    def delegate(self, child, proposal, scope, key, *, expected_parent=None):
+    def delegate(self, child, proposal, scope, key, *, expected_parent=None, expires_by=None):
         require(child.root.parent==self.root.parent and child.root!=self.root,
                 'owner_policy_scope_changed')
         with self.control_lock():
@@ -118,7 +118,8 @@ class OwnerOperatingPolicy:
                     'owner_policy_scope_changed')
             receipt=dict(issued_by='system',parent=self.root.name,parent_binding=self.binding,
                          parent_sha256=digest(parent),work_sha256=digest(proposal),scope=scope)
-            return child._issue(proposal,digest(proposal),key,expires_by=parent['expires_at'],delegation=receipt)
+            expiry=min((parent['expires_at'],expires_by),key=datetime.fromisoformat) if expires_by else parent['expires_at']
+            return child._issue(proposal,digest(proposal),key,expires_by=expiry,delegation=receipt)
 
     def _check_parent(self, record, key):
         receipt=record['delegation']

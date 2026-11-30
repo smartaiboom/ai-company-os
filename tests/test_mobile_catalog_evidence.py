@@ -127,3 +127,14 @@ class MobileCatalogEvidenceTests(TestCase):
         self.assertEqual(criteria['korean_search_sample']['observed'],1)
         self.assertEqual(criteria['official_mobile_distribution']['observed'],1)
         self.assertEqual(criteria['korean_search_sample']['state'],'unmet')
+
+    def test_quality_selection_preserves_tool_query_and_keeps_finish_validation_fields(self):
+        from research_quality_loop import normalize_quality_selection
+
+        tool=dict(tool='app_store_search',option='Crimson Cloud iOS',gap='mobile_support',
+                  stop_reason='manager_review',explanation='검색을 진행합니다.')
+        self.assertEqual(normalize_quality_selection(tool),
+                         {**tool,'stop_reason':'none','explanation':''})
+        finish={**tool,'tool':'finish','option':''}
+        self.assertEqual(normalize_quality_selection(finish),finish)
+        self.assertEqual(normalize_quality_selection({**tool,'unexpected':True}),{**tool,'unexpected':True})

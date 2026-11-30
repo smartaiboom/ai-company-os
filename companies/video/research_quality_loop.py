@@ -44,7 +44,41 @@ def candidate(workflow, project, report, *, resume=False):
 
 
 def quality_checkpoint(source, prior):
-    return report_checkpoint(source,prior) or repeated_assignment_checkpoint(source,prior)
+    return (selection_checkpoint(source,prior) or report_checkpoint(source,prior)
+            or repeated_assignment_checkpoint(source,prior))
+
+
+def selection_checkpoint(source, prior):
+    """Recognize a delivered rejection before the first research tool ran."""
+    from research_workflow import linked_attempt
+
+    policy=source.read('policy.json')
+    outcome=source.read('quality-outcome.json')
+    start=source.read('quality-start.json')
+    if (not policy or not policy.get('delegation') or not outcome
+            or outcome['reason']!='judgment_stop_invalid' or not start
+            or start['prior_report_sha256']!=prior['sha256']
+            or source.read('research-result.json') or source.read('manager-review.json')
+            or list(source.root.glob('quality-observation-*.json'))):
+        return None
+    ledger=source.attempts()
+    if set(ledger)!={'model:1','model:2'} or any(
+            row['reservation']['policy_hash']!=digest(policy)
+            or not source.allows(policy['proposal'],row['reservation']['unit']) for row in ledger.values()):
+        return None
+    initial=source.read('quality-initial-plan.json')
+    accepted=linked_attempt(source,'model:1',ledger['model:1'])
+    rejected=linked_attempt(source,'model:2',ledger['model:2'])
+    proof=received_contract_stop(ledger['model:2'],rejected)
+    if (not initial or initial['decision']['action']!='reinvestigate'
+            or not accepted or accepted['status']!='completed' or accepted['response_hash']!=digest(initial)
+            or (ledger['model:1']['result'] or {}).get('status')!='completed'
+            or not proof or rejected['reason']!='judgment_stop_invalid'
+            or (rejected['model'],rejected['endpoint'])!=(MODEL,ENDPOINT)):
+        return None
+    return dict(kind='selection_contract',assignment=initial['decision'],approach=initial['approach'],
+                observations=[],ledger_sha256=digest(ledger),**proof)
+
 
 
 def repeated_assignment_checkpoint(source, prior):
@@ -273,11 +307,21 @@ def dispatch(store, base, prior, credential, gemini, search, name, body, previou
             expected['followup_scope']='same_project'
         if authorized.get('development_parent_input_sha256'):
             expected['development_parent_input_sha256']=authorized['development_parent_input_sha256']
+        if grant.get('delegation'):
+            from research_delegation import explicit_methods
+            expected=explicit_methods(expected)
         require(authorized==expected,'owner_policy_scope_changed')
         active_chain(parent,credential)
         derived={**authorized,'binding':store.binding,'resume_source_input_sha256':receipt['source_sha256'],
                  'report_checkpoint_sha256':receipt['checkpoint_sha256']}
-        store.approve(derived,digest(derived),credential,expires_by=grant['expires_at'])
+        if delegated:=grant.get('delegation'):
+            from research_delegation import policy_store
+            standing=policy_store(store.root.parent,store.binding['project'],
+                                  delegated['parent_binding']['version'],purpose='development')
+            standing.delegate(store,derived,delegated['scope'],credential,
+                              expected_parent=delegated['parent_sha256'],expires_by=grant['expires_at'])
+        else:
+            store.approve(derived,digest(derived),credential,expires_by=grant['expires_at'])
         store.write('quality-start.json',dict(at=now(),prior_report_sha256=prior['sha256']))
         try:
             return execute(store,base,prior,credential,gemini,search,derived,resume=(parent,saved))
@@ -416,6 +460,15 @@ def quality_comparison(prior, result, decision, verified):
     after=metrics(result,decision['topics'],verified)
     return dict(before=before,after=after,declined=[key for key in ('linked_games','linked_candidates','candidates_with_length')
                                                  if after[key]<before[key]])
+
+
+def normalize_quality_selection(value):
+    value=normalize_action(value)
+    if isinstance(value,dict) and value.get('tool') in (*TOOLS,APP_STORE_SEARCH):
+        if set(value)=={'tool','option','gap','stop_reason','explanation'}:
+            # Collection does not consume a stop assessment. Tool and option still undergo validation.
+            return {**value,'stop_reason':'none','explanation':''}
+    return value
 
 
 def execute(store, base, prior, credential, gemini, search, proposal, *, provenance='provider_model_claim', resume=None):
@@ -576,13 +629,14 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                        scope='Owner-approved free development research; provider quota and billing unknown.')
         plan=initial['decision']
         store.write('quality-initial-plan.json',initial)
-    approach=(revised if repeat else initial if not resume else {}).get('approach')
+    approach=(revised if repeat else initial if not resume else resume[1]).get('approach')
     attempted_approaches=set()
     stop=plan['action']
     index=len(inherited)
     while plan['action']=='reinvestigate' or completed is None:
         round_number += 1
-        restoring=bool(resume and not repeat and round_number==1)
+        restoring=bool(resume and not repeat and resume[1].get('kind')!='selection_contract'
+                       and round_number==1)
         original=prior['staff']['observations'] if restoring else observations
         before_linked=verified_games(original,now(),previous)
         before={row['game'] for row in before_linked.values()}
@@ -614,27 +668,34 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
 
             def validate_selection(value):
                 action_option(value,leads)
-                if first:
-                    require((value['tool'],value['option'])==(first['tool'],first['option']),
-                            'judgment_approach_invalid')
                 if value['tool']=='finish':
                     completion_record(value,context['measured_completion'],attempted)
                 else:
                     require(value['stop_reason']=='none' and value['explanation']=='','judgment_stop_invalid')
 
-            step=model(context,obj(tool=enum(first['tool']) if first else enum(*choices,'finish'),
-                                  option=enum(first['option']) if first else S,
-                                  gap=enum('mobile_support','video_sample','none'),
-                                  stop_reason=enum('criteria_met','no_useful_path','access_limited','manager_review','none'),
-                                  explanation=S),
-                       'For tool actions use stop_reason none and empty explanation. For finish, use empty option '
-                       'and explain why to stop despite remaining criteria or tools. Use public words for search. '
-                       'Choose official_listing by observed ID. Search leads and HTTP 200 cannot verify support. '
-                       'When required_first_action is present, use its exact tool and option. After that step choose the '
-                       'next action independently from current evidence and assignment. '
-                       'Use the video search history to avoid concentrating on the same game family. '
-                       'Choose a different game or a mobile distribution source when another related query adds little.',
-                       validate_selection,normalize_action)
+            if first:
+                def validate_first(value):
+                    action_option(value,leads)
+                    if value['tool']!='official_listing':
+                        require(len(value['option'].split())<=10 and not re.search(
+                            r'app_store_search|조회합니다|검색합니다|첫 번째 후보|first candidate',value['option'],re.I),
+                            'judgment_approach_invalid')
+                option_schema=enum(first['option']) if first['tool']=='official_listing' else S
+                step=model(context,obj(tool=enum(first['tool']),option=option_schema),
+                           'Use the assigned tool. For a listing copy its observed source ID. For a search, '
+                           'choose up to ten public search keywords naming an actual game or discovery topic. '
+                           'Convert any prose in the assignment into search keywords. Return only tool and option.',
+                           validate_first,normalize_action)
+            else:
+                step=model(context,obj(tool=enum(*choices,'finish'),option=S,
+                                      gap=enum('mobile_support','video_sample','none'),
+                                      stop_reason=enum('criteria_met','no_useful_path','access_limited','manager_review','none'),
+                                      explanation=S),
+                           'For tool actions use stop_reason none and empty explanation. For finish, use empty option '
+                           'and explain why to stop despite remaining criteria or tools. Use public words for search. '
+                           'Choose official_listing by observed ID. Search leads and HTTP 200 cannot verify support. '
+                           'Use video search history to avoid concentrating on the same game family.',
+                           validate_selection,normalize_quality_selection)
             kind,option=step['tool'],step['option']
             if kind=='finish':
                 completion=completion_record(step,context['measured_completion'],attempted)

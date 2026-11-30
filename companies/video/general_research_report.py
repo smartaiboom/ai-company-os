@@ -258,7 +258,7 @@ def discovery_queries(base):
     return list(dict.fromkeys([*tailored,*themes]))[:len(themes)]
 
 
-def youtube_tool(query,key,*,variant=None,seen=None):
+def youtube_tool(query,key,*,variant=None,seen=None,korean_market=False):
     from employee_web_research import ENDPOINT, TOOL, collect, usable_observations
     from production_operating import unit
     from web_research import Tool, evidence
@@ -296,7 +296,7 @@ def youtube_tool(query,key,*,variant=None,seen=None):
 
         receipt=collect(WorkingState(),{},'general-research',dict(tool=TOOL,queries=[
             dict(query=query,purpose='shorts_examples',lookback_days=lookback,order=order)]),
-            key,lambda:None,provenance='employee_requested_api',dispatch=dispatch,exploratory=variant is not None,seen=seen)
+            key,lambda:None,provenance='employee_requested_api',dispatch=dispatch,exploratory=variant is not None,seen=seen,korean_market=korean_market)
         rows=[]
         if any(row['status']=='metadata_verified' for row in receipt['observations']):
             for row in usable_observations(receipt):
@@ -310,6 +310,8 @@ def youtube_tool(query,key,*,variant=None,seen=None):
                 ('request_hash','http_status','response_sha256','finished_at')} for entry in receipt['attempts']],
                 rejected=sum(':' in row['id'] and row['status']!='metadata_verified'
                              for row in receipt['observations']))
+            if korean_market:
+                diagnostic['search_scope']=dict(regionCode='KR',relevanceLanguage='ko')
             if not rows:
                 diagnostic['reason']=next((row['reason'] for row in receipt['observations'] if ':' not in row['id']),
                                           'metadata_ineligible')

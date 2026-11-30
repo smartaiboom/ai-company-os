@@ -12,7 +12,7 @@ from mobile_catalog_evidence import HOST, ORIGIN, listing_id, read_listing, veri
 from mobile_game_evidence import canonical_game, normalized
 from production_operating import run_worker, unit
 from research_supplement import (APP_STORE_SEARCH, CLAIMS, PLAN_SCHEMA, TARGET, TOOLS, SupplementWorker,
-    action_option, evidence_input, normalize_action, normalize_plan, validate_plan_assignment)
+    action_option, evidence_input, normalize_action, validate_plan_assignment)
 from role_json_schema import S, arr, enum, obj
 from task_replanning import approach_key, completion_record, completion_snapshot, judgment_schema, verify_judgment
 from video_mission_one import MISSION_ACCOUNT
@@ -148,7 +148,8 @@ def offer(store, prior):
     inputs = ['project_goal','constraints','staff_and_manager_outputs','observed_evidence','research_instructions']
     units = [
         unit('model',MODEL,ENDPOINT,inputs,max_input_bytes=196608,max_output_tokens=4096),
-        unit('youtube-search','youtube_data_api_v3',YOUTUBE+'search',['public_game_keywords']),
+        unit('youtube-search','youtube_data_api_v3',YOUTUBE+'search',['public_game_keywords'],
+             search_scope=dict(regionCode='KR',relevanceLanguage='ko')),
         unit('youtube-videos','youtube_data_api_v3',YOUTUBE+'videos',['public_video_ids']),
         unit('web','tavily_researcher_basic',TAVILY,['public_game_keywords','fixed_app_store_filter']),
         unit('listing-robots',HOST,'https://'+HOST+'/robots.txt',['public_robots_path']),
@@ -336,10 +337,32 @@ def validate_staff_report(value, observations, pairs):
             raise DecisionViolation('research_evidence_invalid','quality_claim_pair_unlinked')
 
 
-def research_snapshot(verified, tools):
-    games={row['game'] for row in verified.values()}
-    return completion_snapshot([dict(id='independent_mobile_comparison',target=TARGET,observed=len(games),
-        state='met' if len(games)>=TARGET else 'unmet',source_ids=list(verified))],tools)
+def korean_sample_ids(observations):
+    return {row['id'] for observation in observations
+            if observation.get('search_scope')==dict(regionCode='KR',relevanceLanguage='ko')
+            for row in observation['sources']
+            if row['scope']=='api_metric' and row['origin']=='youtube_data_api'}
+
+
+def research_snapshot(verified, tools, observations):
+    scoped=korean_sample_ids(observations)
+    korean={ref:row for ref,row in verified.items() if ref in scoped}
+    official={listing_id(row['url']):ref for ref,row in evidence_catalog(observations).items()
+              if row['scope']=='public_page' and row['origin']==ORIGIN and listing_id(row['url'])}
+    groups=[
+        ('official_mobile_distribution',len(official),list(official.values())),
+        ('independent_mobile_comparison',len({row['game'] for row in verified.values()}),list(verified)),
+        ('korean_search_sample',len({row['game'] for row in korean.values()}),list(korean)),
+    ]
+    return completion_snapshot([dict(id=name,target=TARGET,observed=count,
+        state='met' if count>=TARGET else 'unmet',source_ids=refs) for name,count,refs in groups],tools)
+
+
+def video_search_history(observations):
+    return [dict(query=row['query'],scope=row.get('search_scope'),at=row['at'],
+                 lookback_days=row.get('lookback_days'),order=row.get('order'),
+                 video_ids=[ref['id'] for ref in row['sources'] if ref['scope']=='api_metric'])
+            for row in observations if row['tool'].startswith('youtube_sample') and row.get('query')]
 
 
 def approach_schema(snapshot):
@@ -393,8 +416,10 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                        if not (name.startswith('listing-robots:') and (row['result'] or {}).get('status')=='completed')}
     previous = prior['game_evidence']
     goal = {key:base[key] for key in ('target','audience','constraints','output')}
-    criteria = ('Compare three games using distinct recent videos and independent mobile distribution proof. '
-                'Actual video platform, Shorts classification, editing rights and popularity causes remain unverified.')
+    criteria = ('Compare three distinct games. Each needs official mobile distribution proof and a recent '
+                'attributed video from the KR availability / Korean relevance search. Explain audience value, '
+                'practical demonstration and editing-rights status separately. Search localization neither measures '
+                'viewer geography or popularity nor confirms video language, mobile footage or Shorts format.')
     catalog = evidence_catalog(observations)
     used = set()
     for row in observations:
@@ -441,6 +466,13 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                 if row['scope']=='search_lead' and (app:=listing_id(row['url']))
                 and ('official_listing',app) not in used}
 
+    def scoped_games(verified):
+        ids=korean_sample_ids(observations)
+        return {row['game'] for ref,row in verified.items() if ref in ids}
+
+    def progress(verified):
+        return evidence_progress(observations,verified) | {('korean_sample',game) for game in scoped_games(verified)}
+
     def tools_for(plan_tools):
         tools=[tool for tool in plan_tools if tool!='official_listing' or candidates()]
         if 'web' in tools:
@@ -449,11 +481,12 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
 
     def common(task, tools=None):
         verified=linked()
-        snapshot=research_snapshot(verified,tools_for(TOOLS) if tools is None else tools)
+        snapshot=research_snapshot(verified,tools_for(TOOLS) if tools is None else tools,observations)
         return dict(goal=task,project=goal,prior_report_sha256=prior['sha256'],criteria=criteria,
                     measured_completion=snapshot,unvisited_official_candidates=candidates(),
                     verified=verified,evidence=evidence_input(observations),
-                    evidence_milestones=sorted(evidence_progress(observations,verified)),
+                    video_search_history=video_search_history(observations),
+                    evidence_milestones=sorted(progress(verified)),
                     listing_extractions=extraction_receipts(observations),
                     outside_measurement=['actual_video_platform','shorts_classification','rights','popularity_cause'])
 
@@ -466,7 +499,7 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
     def discover(tool, option, leads, index):
         if tool == 'youtube':
             return collect_observation(youtube_tool(option,os.getenv('YOUTUBE_DATA_API_KEY',''),
-                variant=index,seen=seen),'sample',collection)
+                variant=index,seen=seen,korean_market=True),'sample',collection)
         if tool == 'official_listing':
             return dict(tool=tool,option=option,at=now(),**read_listing(leads[option],templates['listing-robots'],
                 templates['listing-page'],collection,cache))
@@ -481,6 +514,11 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
     plan_guide = ('Judge what evidence is missing. Return facts matching measured_completion exactly: '
                   'snapshot hash, criterion states, counts and source IDs. Search leads cannot reduce the gap. '
                   'For reinvestigate provide the unmet criterion, valid first tool and option, and expected gain in approach. '
+                  'Compare the video query history before assigning work. When video leads cluster around one game family, '
+                  'branch to unrelated games or verify mobile availability instead of searching a spelling or sequel variant. '
+                  'Read a relevant observed listing if mobile proof is missing. If no listing lead exists, assign web with '
+                  'app_store_search as the first tool to discover one when useful. For a verified game without a scoped '
+                  'sample, use a distinct YouTube query with the verified name. End or change approach when evidence stalls. '
                   'For hold, alternative or ask_owner use no tools, approach criterion and tool none, '
                   'and empty option and expected_gain. Explain the next option.')
 
@@ -524,16 +562,16 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
     attempted_approaches=set()
     stop=plan['action']
     index=len(inherited)
-    while plan['action']=='reinvestigate':
+    while plan['action']=='reinvestigate' or completed is None:
         round_number += 1
         restoring=bool(resume and not repeat and round_number==1)
         original=prior['staff']['observations'] if restoring else observations
         before_linked=verified_games(original,now(),previous)
         before={row['game'] for row in before_linked.values()}
-        milestones=evidence_progress(original,before_linked)
+        milestones=progress(before_linked)
         observation_start=len(original)
         idle=0
-        stop='staff_finished' if restoring else 'target_met'
+        stop='staff_finished' if restoring else 'target_met' if plan['action']=='reinvestigate' else plan['action']
         completion=None
         if approach and approach['tool']!='none':
             key=approach_key(approach)
@@ -541,32 +579,43 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                 key=('official_listing',listing_id(candidates().get(approach['option'],'')))
             if key in used or key in attempted_approaches:
                 stop='duplicate_instruction'
-                break
+                if completed:
+                    break
             attempted_approaches.add(key)
-        while not restoring and len({row['game'] for row in linked().values()}) < TARGET:
-            previous_progress=evidence_progress(observations,linked())
+        while (not restoring and plan['action']=='reinvestigate' and stop!='duplicate_instruction'
+               and len(scoped_games(linked())) < TARGET):
+            previous_progress=progress(linked())
             leads=candidates()
             choices=tools_for(plan['tools'])
+            first=approach if len(observations)==observation_start else None
             context=dict(**common('Choose a next research action',choices),assignment=plan,
-                         proposed_approach=approach,used=sorted(used),prior_rounds=finished_rounds)
+                         required_first_action=first,used=sorted(used),prior_rounds=finished_rounds)
 
             attempted=[dict(tool=row['tool'],status=row['status'],sources=len(row['sources']))
                        for row in observations[observation_start:]]
 
             def validate_selection(value):
                 action_option(value,leads)
+                if first:
+                    require((value['tool'],value['option'])==(first['tool'],first['option']),
+                            'judgment_approach_invalid')
                 if value['tool']=='finish':
                     completion_record(value,context['measured_completion'],attempted)
                 else:
                     require(value['stop_reason']=='none' and value['explanation']=='','judgment_stop_invalid')
 
-            step=model(context,obj(tool=enum(*choices,'finish'),option=S,
+            step=model(context,obj(tool=enum(first['tool']) if first else enum(*choices,'finish'),
+                                  option=enum(first['option']) if first else S,
                                   gap=enum('mobile_support','video_sample','none'),
                                   stop_reason=enum('criteria_met','no_useful_path','access_limited','manager_review','none'),
                                   explanation=S),
                        'For tool actions use stop_reason none and empty explanation. For finish, use empty option '
                        'and explain why to stop despite remaining criteria or tools. Use public words for search. '
-                       'Choose official_listing by observed ID. Search leads and HTTP 200 cannot verify support.',
+                       'Choose official_listing by observed ID. Search leads and HTTP 200 cannot verify support. '
+                       'When required_first_action is present, use its exact tool and option. After that step choose the '
+                       'next action independently from current evidence and assignment. '
+                       'Use the video search history to avoid concentrating on the same game family. '
+                       'Choose a different game or a mobile distribution source when another related query adds little.',
                        validate_selection,normalize_action)
             kind,option=step['tool'],step['option']
             if kind=='finish':
@@ -587,9 +636,9 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
             observations.append(observed)
             new_games = {row['game'] for row in linked().values()}-before
             if new_games:
-                stop = 'target_met' if len(before | new_games)>=TARGET else 'independent_evidence_added'
+                stop = 'target_met' if len(scoped_games(linked()))>=TARGET else 'independent_evidence_added'
                 break
-            new_signals=evidence_progress(observations,linked())-previous_progress
+            new_signals=progress(linked())-previous_progress
             idle = 0 if new_signals else idle+1
             if idle >= IDLE_ACTIONS:
                 stop = 'no_progress'
@@ -608,7 +657,8 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                       'Cite at most four distinct observed IDs per claim. Use an empty option.',
                       lambda value:validate_staff_report(value,observations,pairs),normalize_action)
         result = research_report(staff,observations)
-        schema = manager_schema(result,collection=True,diverse=True,verified=verified)
+        market_evidence={ref:row for ref,row in verified.items() if ref in korean_sample_ids(observations)}
+        schema = manager_schema(result,collection=True,diverse=True,verified=market_evidence)
         topics = schema['properties']['topics']
         topics['minItems'] = 0
         wire_review = obj(action=schema['properties']['action'],note=S,
@@ -630,7 +680,7 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
             validate_approach(value['approach'],value['decision'],snapshot,candidates())
             review = value['review']
             safe_text(review['note'],600)
-            validate_manager(review,result,collection=True,diverse=True,verified=verified,partial_hold=True)
+            validate_manager(review,result,collection=True,diverse=True,verified=market_evidence,partial_hold=True)
             validate_plan_assignment({'decision':value['decision']})
             require(review['action']=='hold' or value['decision']['action']!='reinvestigate','research_scope_invalid')
 
@@ -638,10 +688,11 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                        plan_guide+' In review, use hold for insufficient evidence and include only defensible '
                        'topics. Limited use needs exactly three separately verified games. Compare actual staff '
                        'methods, stop explanation and remaining tools. If an early stop overlooked an actionable approach, give a new first step. '
-                       'For each proposal explain audience value, why the length is suitable and practical feasibility. '
+                       'Use only linked KR-scoped video references for limited-use candidate citations. Explain search '
+                       'window, ordering, observation time, audience value, proposed length and demonstration feasibility. '
                        'Keep rights unverified. Reinvestigate only with a different method and expected evidence gain.',
                        validate,wire=obj(review=wire_review,**review_fields))
-        idle_rounds = 0 if evidence_progress(observations,verified)-milestones else idle_rounds+1
+        idle_rounds = 0 if progress(verified)-milestones else idle_rounds+1
         completed = dict(result_sha256=digest(result),decision=review['review'],at=now(),
                          game_evidence=verified,provenance=provenance,
                          judgment=dict(measured=snapshot,completion=completion,

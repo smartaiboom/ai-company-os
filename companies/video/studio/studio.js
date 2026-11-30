@@ -933,6 +933,10 @@ function researchPanel(p) {
         공개 영상 길이 표본 ${h(report.duration_sample.join(', ')||'미확인')}${report.duration_sample.length?'초 · Shorts 여부 미확인':''}</p>
       <p><strong>검토 요약</strong> · 관리자 ${report.manager.action==='hold'?'근거 부족으로 보류':'제한적 활용'} · ${h(report.manager.note)}</p>
       <p>직원 조사 · ${h(report.staff.feasibility)}</p>
+      ${report.judgment?.measured?.criteria?.korean_search_sample?`<p>관리자 근거 점검 ·
+        공식 모바일 목록 ${h(report.judgment.measured.criteria.official_mobile_distribution.observed)}건 ·
+        독립 근거가 연결된 게임 ${h(report.judgment.measured.criteria.independent_mobile_comparison.observed)}개 ·
+        한국 재생 가능·한국어 관련성 검색 표본이 연결된 게임 ${h(report.judgment.measured.criteria.korean_search_sample.observed)}개</p>`:''}
       ${report.staff.claims.map(c=>`<p>${h(c.assessment==='unverified'?'미확인':'직원 해석')} · ${h(c.statement)}</p>`).join('')}
       <table><thead><tr><th>후보</th><th>추천 근거</th><th>제안 길이</th><th>화면·권리</th><th>출처 ID</th></tr></thead>
       <tbody>${report.manager.topics.map(topic=>`<tr><td>${topic.game?`<strong>${h(topic.game)}</strong> · `:''}${h(topic.title)}</td>
@@ -944,7 +948,7 @@ function researchPanel(p) {
           모바일 지원 ${sourceLink(row.platform_source)} · 영상에 쓰인 플랫폼 미확인</p>`).join('')}`:''}
       <details><summary>출처·관측 기록</summary>
         ${report.staff.observations.map((o,i)=>({o,query:o.query||report.preserved_queries?.[i]})).filter(row=>row.query).map(({o,query})=>`<p>${h(query)} · ${h(o.sources.length)}건
-          · ${h(time(o.at))}${o.lookback_days?` · 최근 ${h(o.lookback_days)}일 · ${o.order==='viewCount'?'조회수순':'관련성순'}`:''}
+          · ${h(time(o.at))}${o.search_scope?' · 한국 재생 가능 / 한국어 관련성 기준':''}${o.lookback_days?` · 최근 ${h(o.lookback_days)}일 · ${o.order==='viewCount'?'조회수순':'관련성순'}`:''}
           · ${h(({no_results:'정상 빈 검색',duplicate_video_ids:'기존 영상 ID만 발견',metadata_ineligible:'적격 메타데이터 없음'})[o.reason]||(o.status==='empty'?'정상 빈 검색':'관측 완료'))}
           ${o.sources.length?`· ${h(o.sources.map(ref=>ref.id).join(', '))}`:''}</p>`).join('')}
         ${report.staff.observations.flatMap(o=>o.sources).map(ref=>`<p>${h(ref.id)} · ${h(ref.title)} · ${h(ref.excerpt)}
@@ -1051,7 +1055,7 @@ function researchCommand(action) {
     const title=approve?'개발 검증 범위 승인':action==='research-quality-run'?'관리자 품질 개선 시작':action==='research-quality-resume'?'저장된 조사에서 보고 재개':'개발 승인 철회';
     const fields=approve?`<p>관리자·직원 조사 품질 검증 · 보고서 v${h(r.reports.at(-1).report.version)} · 24시간 · 무료 전용 $0</p>
       <p>Gemini 프로젝트 ${h(scope.proposal.provider_project)} · 공급자 잔량과 청구 미확인</p>
-      <ul>${scope.proposal.units.map(unit=>`<li>${h(unit.model)} · ${h(unit.endpoint)} · ${h(unit.data_types.join(', '))}</li>`).join('')}</ul>
+      <ul>${scope.proposal.units.map(unit=>`<li>${h(unit.model)} · ${h(unit.endpoint)} · ${h(unit.data_types.join(', '))}${unit.search_scope?' · 한국에서 재생 가능 · 한국어 관련성 기준':''}</li>`).join('')}</ul>
       <label class="check"><input type="checkbox" name="confirmed" required>무료 전용 프로젝트와 위 전송 범위를 확인하고 개발 검증을 승인합니다.</label>
       <label class="check"><input type="checkbox" name="followups">같은 목적·데이터 범위의 후속 보고서 검증도 포함합니다.</label>`:
       '<p>현재 개발 검증 서명 범위에 적용됩니다.</p>';

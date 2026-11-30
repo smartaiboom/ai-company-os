@@ -110,3 +110,20 @@ class MobileCatalogEvidenceTests(TestCase):
         with self.assertRaises(DecisionViolation) as exc:
             validate_staff_report(report,observations,pairs)
         self.assertEqual(exc.exception.rule,'quality_claim_pair_unlinked')
+
+    def test_korean_search_scope_requires_linked_games_and_deduplicates_official_listings(self):
+        from research_quality_loop import research_snapshot
+
+        at=now()
+        app=evidence('https://apps.apple.com/kr/app/cloud/id1234567','Cloud','iOS game','public_page','apple_app_store',at)
+        video=evidence('https://youtu.be/DXcdefghijk','Cloud gameplay','Video metadata','api_metric','youtube_data_api',at)
+        second=evidence('https://youtu.be/EXcdefghijk','Cloud replay','Video metadata','api_metric','youtube_data_api',at)
+        novel=evidence('https://youtu.be/FXcdefghijk','Rain gameplay','Video metadata','api_metric','youtube_data_api',at)
+        observations=[dict(sources=[app,app,novel]),dict(sources=[video,second],
+                      search_scope=dict(regionCode='KR',relevanceLanguage='ko'))]
+        verified={video['id']:dict(game='cloud'),second['id']:dict(game='cloud'),novel['id']:dict(game='rain')}
+        criteria=research_snapshot(verified,['youtube'],observations)['criteria']
+        self.assertEqual(criteria['independent_mobile_comparison']['observed'],2)
+        self.assertEqual(criteria['korean_search_sample']['observed'],1)
+        self.assertEqual(criteria['official_mobile_distribution']['observed'],1)
+        self.assertEqual(criteria['korean_search_sample']['state'],'unmet')

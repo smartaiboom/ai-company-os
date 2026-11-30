@@ -45,7 +45,7 @@ def _timestamp(value):
     return date
 
 
-def collect(store, project, task_id, request, key, authorize, *, provenance=None, dispatch=None, exploratory=False, seen=None):
+def collect(store, project, task_id, request, key, authorize, *, provenance=None, dispatch=None, exploratory=False, seen=None, korean_market=False):
     """One employee tool batch. Every GET is consumed before transport; never replay it."""
     validate_queries(request,exploratory=exploratory)
     require(isinstance(key,str) and len(key)>=16 and key.isascii()
@@ -107,8 +107,10 @@ def collect(store, project, task_id, request, key, authorize, *, provenance=None
                 publishedAfter=window_start.isoformat(), publishedBefore=window_end.isoformat())
             if exploratory:
                 # Sample public videos by query. Duration and dates are verified from videos.list.
-                for field in ('videoCategoryId','relevanceLanguage','regionCode'):
-                    params.pop(field)
+                params.pop('videoCategoryId')
+                if not korean_market:
+                    params.pop('relevanceLanguage')
+                    params.pop('regionCode')
             elif query['purpose'] == 'shorts_examples':
                 params['videoDuration'] = 'short'
             search, _ = get('search', params)
@@ -148,7 +150,7 @@ def collect(store, project, task_id, request, key, authorize, *, provenance=None
                 state['observations'].append(dict(id=f'q{index}:{vid}', query=query,
                     url='https://www.youtube.com/watch?v='+vid, source='YouTube Data API v3',
                     api_request_url=entry['url'], observed_at=entry['finished_at'], published_at=published,
-                    title=title, duration_seconds=duration, view_count=view_count, region_filter=None if exploratory else 'KR',
+                    title=title, duration_seconds=duration, view_count=view_count, region_filter='KR' if korean_market or not exploratory else None,
                     category_id=snippet.get('categoryId'), sample_scope=(
                         'top query sample; audience geography and language unverified' if exploratory else
                         'employee query top 5; KR availability, not audience location; language relevance, not proof; channel size unknown'),

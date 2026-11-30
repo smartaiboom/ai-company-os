@@ -867,16 +867,18 @@ function researchSupervisionCommand(action, project) {
 function researchPanel(p) {
   const r=p.research;
   if (!r) return '';
-  const actions={available:['research-approve',r.adaptive_evidence?'보완 조사 범위 검토·승인':r.checkpoint_report_only?'보고서 작성 범위 검토·승인':r.revision_branch?.route==='collect'?'추가 조사 범위 검토·승인':'조사 범위 검토·승인'],active:['research-run',r.general?(r.adaptive_evidence?'승인된 보완 조사 시작':r.checkpoint_report_only?'승인된 보고서 작성 시작':r.revision_branch?.route==='collect'?'승인된 추가 조사 시작':r.version>1?'보고서 재작성 시작':'실제 조사 시작'):'웹·전문 자료 조사 실행']};
+  const actions={delegated_ready:['research-run','지속 정책으로 조사 시작'],available:['research-approve',r.adaptive_evidence?'보완 조사 범위 검토·승인':r.checkpoint_report_only?'보고서 작성 범위 검토·승인':r.revision_branch?.route==='collect'?'추가 조사 범위 검토·승인':'조사 범위 검토·승인'],active:['research-run',r.general?(r.adaptive_evidence?'승인된 보완 조사 시작':r.checkpoint_report_only?'승인된 보고서 작성 시작':r.revision_branch?.route==='collect'?'승인된 추가 조사 시작':r.version>1?'보고서 재작성 시작':'실제 조사 시작'):'웹·전문 자료 조사 실행']};
   const action=actions[r.status];
   const exported=p.review_export;
   const checkpoint=r.continuation_state;
   const labels={setup_required:'무료 Tavily Researcher 계정과 서버 설정이 필요합니다.',
+    delegated_ready:'이 조사는 지속 정책 범위에 포함됩니다. 시작할 때 시스템이 내부 위임을 기록합니다.',
     available:'업무에 필요한 검색 또는 보존된 전문 자료를 직원이 선택합니다.',active:'승인한 범위 내에서 조사와 관리자 검토를 진행합니다.',
     approved_report:'대표 승인 완료 · 조사 검토',handoff:'기획·대본 인계 결정 기록',rejected_report:'대표 반려 완료',
     review:'관리자가 조사 결과와 미확인 항목을 검토했습니다.',revoked:'조사 승인이 철회됐습니다.',
     expired:'조사 승인 유효 시간이 지났습니다.',contract_changed:'조사 계약이 바뀌었습니다. 기존 승인으로 실행할 수 없습니다.',stopped:'실패 또는 미확정 요청에서 조사를 중단했습니다.'};
   return `<section class="panel" id="cross-research"><h2>${r.general?'조사·기획 보고서':'웹·전문 자료 교차 조사'}</h2><p>${h(labels[r.status])}</p>
+    ${researchDelegationPanel(r.delegation,p.readonly)}
     ${r.diagnostics?.failure?.code==='research_new_evidence_required'?'<p>직원이 신규 수집 전에 종료를 요청해 보고서 제출을 차단했습니다.</p>':''}
     ${checkpoint?`<p>완료 단계 ${h(checkpoint.completed.join(', ')||'없음')} · 중단 단계 ${h(checkpoint.failed.join(', '))} · 보존 출처 ${h(checkpoint.sources)}건</p>
       ${checkpoint.response.http_status?`<p>HTTP ${h(checkpoint.response.http_status)} ${h(checkpoint.response.status||'')} · 모델 출력·청구 미확인</p>`:''}
@@ -1005,8 +1007,45 @@ function researchSupplementPanel(s, readonly) {
     ${!readonly&&s.state==='active'?'<button class="button ghost" data-action="research-supplement-revoke">보완 승인 철회</button>':''}
     ${!readonly&&['stopped','blocked','revoked'].includes(s.state)?'<button class="button ghost" data-action="research-supplement-close">보완 종료 및 이전 보고서 검토</button>':''}</section>`;
 }
+function researchDelegationPanel(settings,readonly) {
+  if (!settings) return '';
+  const labels={disabled:'미승인',active:'유효',revoked:'철회',owner_policy_expired:'만료',
+    owner_policy_key_changed:'키 변경',research_search_disabled:'공급자 설정 확인 필요'};
+  const policy=settings.policy;
+  return `<details class="subpanel"><summary>지속 조사 정책 · ${h(labels[settings.status]||settings.status)}</summary>
+    ${policy?`<p>버전 ${h(policy.proposal.binding.version)} · 용도 ${policy.proposal.delegation_scope.purpose==='development'?'개발 검증':'운영 조사'}
+      · 대표 확인 ${h(time(policy.issued_at))} · 만료 ${h(time(policy.expires_at))}</p>
+      <p>무료 전용 $0 · 발급 당시 서버 키에 결합 · 공급자 잔량과 청구 미확인</p>
+      ${settings.revoked?`<p>철회 ${h(time(settings.revoked.at))}</p>`:''}
+      <details><summary>승인된 목적지와 전송 데이터</summary><pre>${h(JSON.stringify(policy.proposal.delegation_scope,null,2))}</pre></details>`:''}
+    ${readonly?'':settings.offer?'<button class="button secondary" data-action="research-delegation-approve">지속 조사 정책 검토·승인</button>':''}
+    ${!readonly&&policy&&!settings.revoked&&settings.status!=='owner_policy_expired'?'<button class="button ghost" data-action="research-delegation-revoke">지속 조사 정책 철회</button>':''}
+  </details>`;
+}
 function researchCommand(action) {
   const p=detail, r=p.research;
+  if (action.startsWith('research-delegation-')) {
+    const settings=r.delegation;
+    const approve=action==='research-delegation-approve';
+    const title=approve?'지속 조사 정책 승인':'지속 조사 정책 철회';
+    const providers={gemini:'Gemini',youtube:'YouTube Data API',tavily:'Tavily Researcher'};
+    const fields=approve?`<p>컷룸 프로젝트 ${h(p.id)} · Gemini 제작 프로젝트 gen-lang-client-0938732315</p>
+      <p>승인 당시 서버에 설정된 기존 키에 결합합니다. 무료 전용 $0이며 실제 공급자 잔량과 청구는 미확인입니다.</p>
+      <label>허용 목적<select name="purpose" required><option value="">선택</option>
+        <option value="operation">운영 조사·보고서 재작성</option><option value="development">승인된 보완 조사 개발 검증</option></select></label>
+      <label>유효 기간(시간, 1~720)<input name="valid_hours" type="number" min="1" max="720" required></label>
+      <p>Gemini 전송 데이터 · ${h(settings.gemini_inputs.join(', '))}</p>
+      ${Object.entries(settings.offer).map(([kind,rows])=>`<label class="check"><input type="checkbox" name="providers" value="${h(kind)}">${h(providers[kind])}</label>
+        <details><summary>${h(providers[kind])} 모델·목적지·데이터·공개 질의</summary><pre>${h(JSON.stringify(rows,null,2))}</pre></details>`).join('')}
+      <label class="check"><input type="checkbox" name="confirmed" required>선택한 공급자의 무료 전용 조건과 데이터 처리를 확인하고, 이 프로젝트의 해당 범위 외부 전송을 위임합니다.</label>`:
+      '<p>이 정책에 연결된 조사에서 새 외부 요청을 차단합니다. 기존 승인·호출 기록과 보고서는 보존합니다.</p>';
+    return modal(title,fields,title,async data=>{
+      const body=approve?{review_hash:settings.review_hash,confirmed:data.has('confirmed'),
+        purpose:data.get('purpose'),valid_hours:Number(data.get('valid_hours')),providers:data.getAll('providers')}:{};
+      await api(detailApi(p)+'/'+action,body);
+      return {message:approve?'지속 조사 정책을 저장했습니다.':'지속 조사 정책을 철회했습니다.'};
+    });
+  }
   if (action.startsWith('research-quality-')) {
     const scope=r.quality_loop, approve=action==='research-quality-approve';
     const title=approve?'개발 검증 범위 승인':action==='research-quality-run'?'관리자 품질 개선 시작':action==='research-quality-resume'?'저장된 조사에서 보고 재개':'개발 승인 철회';
@@ -1138,6 +1177,7 @@ function researchCommand(action) {
     <ul>${proposal.tool_options.map(t=>`<li>${h(t.name)} · ${h(Object.values(t.options).join(' / '))}</li>`).join('')}</ul>
     <p>${r.adaptive_evidence?'Google에 조사 목표·조건, 보존 발췌와 조사 결과, YouTube에 승인 공개 검색어와 발견된 공개 영상 ID':r.checkpoint_report_only?'Google에 보존된 업무 범위·출처 발췌·조사 결과':'Tavily에 선택한 공개 검색어만, Google에 업무 범위·출처 발췌·조사 결과'}${recovery?'·규칙 코드와 이전 시도 참조':''}를 보냅니다.</p>
     <label class="check"><input type="checkbox" name="confirmed" required>${r.adaptive_evidence?'Google과 YouTube의 데이터 처리 및 무료 전용 사용 범위를 확인했습니다.':r.checkpoint_report_only?'Google 무료 프로젝트와 잔여 한도 및 데이터 처리를 확인했습니다.':'Tavily Researcher 및 결제·종량제 비활성, Google 무료 프로젝트와 잔여 한도 및 두 제공처의 데이터 처리를 확인했습니다.'}${r.general&&proposal.max_youtube_requests&&!r.adaptive_evidence?' YouTube 무료 한도와 공개 메타데이터 이용 조건도 확인했습니다.':''}</label>`:
+    r.status==='delegated_ready'&&action==='research-run'?'<p>지속 조사 정책의 유효성을 확인하고 시스템 내부 위임을 기록한 뒤 외부 요청을 실행합니다.</p>':
     action==='research-recovery-run'?'<p id="research-recovery-progress" role="status">승인한 범위에서 실행합니다.</p>':
       '<p>현재 서명 범위에 적용됩니다.</p>';
   modal(titles[action],fields,titles[action],async data=>{

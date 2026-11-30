@@ -644,6 +644,7 @@ def work_status(store,base,scope):
             if current:
                 require(grant['proposal']['initial_stage_sha256']==digest(scope),'owner_policy_scope_changed')
             return dict(status='active',work_scope=grant['proposal'],remaining=left,
+                        system_delegated=bool(grant.get('delegation')),
                         expires_at=grant['expires_at'],work_anchor=candidate.binding['anchor'])
         except CompanyError as exc:
             blocked=exc.code
@@ -664,6 +665,12 @@ def work_status(store,base,scope):
             offer={**proposal(work,scope,budget=original['remaining']), 'source_expires_at':original['expires_at']}
         except CompanyError as exc:
             return dict(status='stopped',scope_blocker=exc.code)
+    if candidate is None:
+        from research_delegation import available_delegation, credential
+        delegation=available_delegation(work,base,scope,credential())
+        if delegation:
+            _,parent,offer,_=delegation
+            return dict(status='delegated_ready',work_scope=offer,expires_at=parent['expires_at'])
     return dict(status='available',work_scope=offer,scope_blocker=blocked,
                 review_hash=digest(dict(stage=scope,work=offer)))
 
@@ -792,7 +799,9 @@ def status(workflow,project):
     if base.get('mode'):
         from general_research_report import versions
         _,quality_parent,history=versions(workflow,project)
-        general=dict(general=True,reports=history,version=base['version'])
+        from research_delegation import settings
+        general=dict(general=True,reports=history,version=base['version'],
+                     delegation=settings(workflow,project,configured=general_ready()))
         if history and history[-1]['decision'] is None:
             from research_quality_loop import candidate as quality_candidate, status as quality_status
             latest=history[-1]['report']
@@ -1108,11 +1117,17 @@ def execute_research(store, credential, gemini, base, tools, model, *, history=(
 
 
 def action(workflow,pid,name,body):
+    from research_delegation import ACTIONS as DELEGATION_ACTIONS, configure
+    if name=='research-delegation-revoke':
+        return configure(workflow,workflow.store.load(pid),name,body)
     with workflow.store.lock(pid):
         project=workflow.store.load(pid)
         inputs=context(workflow,project)
         require(inputs is not None,'research_scope_invalid')
         base=inputs[0]
+        if name in DELEGATION_ACTIONS:
+            require(base.get('mode'),'research_scope_invalid')
+            return configure(workflow,project,name,body)
         if base.get('mode'):
             from general_research_report import review as owner_review
             from research_quality_loop import ACTIONS as QUALITY_ACTIONS
@@ -1306,16 +1321,30 @@ def action(workflow,pid,name,body):
         if base.get('mode'):
             from research_work_scope import envelope, inherited, check_stage
             own=envelope(store,base)
-            if adaptive:
-                require(own.read('policy.json'),'owner_policy_required')
             work=own if own.read('policy.json') else inherited(store,base)
+            if work is None and not store.root.exists():
+                from research_delegation import available_delegation
+                delegation=available_delegation(own,base,scope,credential)
+                if delegation:
+                    parent,_,offer,allowed=delegation
+                    parent.delegate(own,offer,allowed,credential)
+                    work=own
+            if adaptive:
+                require(work is own,'owner_policy_required')
             if work:
                 approved_work,_=check_stage(work,credential,scope)
                 if work is own:
                     require(approved_work['proposal']['initial_stage_sha256']==digest(scope),
                             'owner_policy_scope_changed')
                 if not store.read('policy.json'):
-                    store.approve(scope,digest(scope),credential)
+                    if receipt:=approved_work.get('delegation'):
+                        from research_delegation import policy_store
+                        parent=policy_store(store.root.parent,store.binding['project'],
+                                            receipt['parent_binding']['version'])
+                        parent.delegate(store,scope,receipt['scope'],credential,
+                                        expected_parent=receipt['parent_sha256'])
+                    else:
+                        store.approve(scope,digest(scope),credential)
         grant = store.active(credential)
         require(not store.attempts() and not store.read('research-result.json'), 'owner_policy_exhausted')
         require(grant['proposal'] == scope, 'owner_policy_scope_changed')

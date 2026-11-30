@@ -36,7 +36,13 @@ class GeneralResearchTests(TestCase):
     def test_adaptive_evidence_preserves_empty_search_and_submits_limited_report(self):
         self.exercise_report(repair=True, development=True, adaptive=True)
 
-    def exercise_report(self, *, repair=False, development=False, failure=None, adaptive=False):
+    def test_standing_development_policy_delegates_adaptive_continuation(self):
+        self.exercise_report(repair=True, development=True, adaptive=True, delegate_adaptive=True)
+
+    def test_standing_policy_delegates_initial_and_rewrite_with_owner_review(self):
+        self.exercise_report(standing=True)
+
+    def exercise_report(self, *, repair=False, development=False, failure=None, adaptive=False, standing=False, delegate_adaptive=False):
         with TemporaryDirectory() as temp:
             studio=Studio(Path(temp)/'studio')
             goal='모바일 게임 쇼츠 주제 3개와 조회수·길이 조사. 승인 후에도 대본과 영상 제작 금지.'
@@ -121,7 +127,37 @@ class GeneralResearchTests(TestCase):
                     action('research-run')
                 with self.assertRaisesRegex(CompanyError,'general_report_only'):
                     studio.action('workspace',pid,'mission-report',dict(job=job))
-                action('research-approve',confirmed=True,review_hash=detail['research']['review_hash'])
+                if standing:
+                    from general_research_report import versions
+                    from research_work_scope import envelope
+                    from research_delegation import policy_store
+
+                    settings=detail['research']['delegation']
+                    self.assertEqual(settings['status'],'disabled')
+                    approval=dict(confirmed=True,purpose='operation',providers=['gemini','youtube','tavily'],
+                                  valid_hours=48,review_hash=settings['review_hash'])
+                    for change in (dict(confirmed=False),dict(valid_hours=0),dict(providers=['groq']),
+                                   dict(review_hash='tampered')):
+                        with self.assertRaisesRegex(CompanyError,'owner_policy_scope_changed'):
+                            action('research-delegation-approve',**{**approval,**change})
+                    narrow=action('research-delegation-approve',**{**approval,'providers':['gemini']})
+                    self.assertEqual(narrow['status'],'available')
+                    old_parent=policy_store(studio.workflow.store.root,pid)
+                    with self.assertRaisesRegex(CompanyError,'owner_policy_required'):
+                        action('research-run')
+                    with self.assertRaisesRegex(CompanyError,'owner_policy_scope_changed'):
+                        action('research-delegation-approve',**approval)
+                    action('research-delegation-revoke')
+                    self.assertTrue(old_parent.read('revoked.json'))
+                    enabled=action('research-delegation-approve',**approval)
+                    self.assertEqual(enabled['status'],'delegated_ready')
+                    self.assertEqual(enabled['delegation']['policy']['proposal']['binding']['version'],2)
+                    self.assertEqual(ai.call_count,0)
+                    first_base,first_stage,_=versions(studio.workflow,before)
+                    first_work=envelope(first_stage,first_base)
+                    self.assertIsNone(first_work.read('policy.json'))
+                else:
+                    action('research-approve',confirmed=True,review_hash=detail['research']['review_hash'])
                 if repair:
                     from general_research_report import versions
                     from research_work_scope import envelope
@@ -188,13 +224,18 @@ class GeneralResearchTests(TestCase):
                         action('research-run')
                     with self.assertRaisesRegex(CompanyError,'owner_policy_scope_changed'):
                         action('research-approve',confirmed=True,review_hash=prepared['review_hash'])
-                    action('research-approve',confirmed=True,review_hash=draft['review_hash'])
-                    with patch('owner_operating_policy.now',return_value='2099-01-01T00:00:00+09:00'):
-                        with self.assertRaisesRegex(CompanyError,'owner_policy_expired'):
-                            action('research-run')
-                    with patch.dict('os.environ',{'YOUTUBE_DATA_API_KEY':'different-key-123456'}):
-                        with self.assertRaisesRegex(CompanyError,'owner_policy_key_changed'):
-                            action('research-run')
+                    if delegate_adaptive:
+                        self.assertEqual(action('research-delegation-approve',confirmed=True,purpose='development',
+                            providers=['gemini','youtube'],valid_hours=24,
+                            review_hash=draft['delegation']['review_hash'])['status'],'delegated_ready')
+                    else:
+                        action('research-approve',confirmed=True,review_hash=draft['review_hash'])
+                        with patch('owner_operating_policy.now',return_value='2099-01-01T00:00:00+09:00'):
+                            with self.assertRaisesRegex(CompanyError,'owner_policy_expired'):
+                                action('research-run')
+                        with patch.dict('os.environ',{'YOUTUBE_DATA_API_KEY':'different-key-123456'}):
+                            with self.assertRaisesRegex(CompanyError,'owner_policy_key_changed'):
+                                action('research-run')
                     result=action('research-run')
                     self.assertEqual(result['status'],'review')
                     report=result['reports'][0]['report']
@@ -240,12 +281,32 @@ class GeneralResearchTests(TestCase):
                                     feedback='길이 선정 근거를 명확히 해 주세요.')
                 self.assertEqual(next_version['version'],2)
                 self.assertEqual(next_version['proposal']['max_search_credits'],0)
-                self.assertEqual(next_version['status'],'active')
-                self.assertEqual(next_version['remaining']['gemini'],3 if repair else 4)
+                if standing:
+                    self.assertEqual(next_version['status'],'delegated_ready')
+                    original_ledger=first_work.attempts()
+                    second_base,second_stage,_=versions(studio.workflow,before)
+                    second_work=envelope(second_stage,second_base)
+                    self.assertIsNone(second_work.read('policy.json'))
+                else:
+                    self.assertEqual(next_version['status'],'active')
+                    self.assertEqual(next_version['remaining']['gemini'],3 if repair else 4)
                 self.assertNotIn('review_hash',next_version)
                 v2=action('research-run')
                 self.assertEqual(v2['reports'][0]['report'],report)
                 revised=v2['reports'][-1]['report']
+                if standing:
+                    self.assertIsNone(v2['reports'][-1]['decision'])
+                    self.assertEqual(first_work.attempts(),original_ledger)
+                    parent=policy_store(studio.workflow.store.root,pid).read('policy.json')
+                    from autonomous_company import digest
+                    for child in (first_work,first_stage,second_work,second_stage):
+                        grant=child.read('policy.json')
+                        self.assertEqual(grant['delegation']['issued_by'],'system')
+                        self.assertEqual(grant['delegation']['parent_sha256'],digest(parent))
+                        self.assertEqual(grant['delegation']['work_sha256'],digest(grant['proposal']))
+                        self.assertTrue(child.attempts())
+                    action('research-delegation-revoke')
+                    self.assertEqual(studio.detail('workspace',pid)['research']['delegation']['status'],'revoked')
                 done=action('research-report-review',version=2,sha256=revised['sha256'],action='approve',feedback='')
                 self.assertEqual(done['status'],'approved_report')
                 with self.assertRaisesRegex(CompanyError,'general_report_only'):

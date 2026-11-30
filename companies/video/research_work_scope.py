@@ -140,4 +140,5 @@ def inherited(source,base):
         return None
     work=envelope(source,base,anchor)
     policy=work.read('policy.json')
-    return None if policy and policy['proposal'].get('mode')=='development_scope' else work
+    return None if policy and (policy.get('delegation') or
+                               policy['proposal'].get('mode')=='development_scope') else work

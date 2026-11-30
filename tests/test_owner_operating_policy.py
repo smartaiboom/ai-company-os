@@ -95,3 +95,57 @@ class OwnerOperatingPolicyTests(TestCase):
             source.revoke()
             with self.assertRaisesRegex(CompanyError,'owner_policy_revoked'):
                 followup_offer(target,prior,source,'fixture-key')
+
+    def test_standing_policy_pins_scope_rechecks_parent_and_preserves_attempts(self):
+        from decision_recovery import delegated_call
+
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            parent=OwnerOperatingPolicy(root/'parent',{'project':'fixture','version':1})
+            child=OwnerOperatingPolicy(root/'child',{'project':'fixture','input_sha256':'one'})
+            unit=dict(id='model',model='approved',endpoint='https://example.test',data_types=['public'],max_cost_usd=0)
+            second={**unit,'id':'report'}
+            scope=dict(project='fixture',provider_project='account',purpose='operation',
+                       operations={'model':[{k:v for k,v in unit.items() if k!='id'}]},gemini_inputs=['goal'])
+            parent_offer={**parent.proposal([unit]),'delegation_scope':scope,'valid_hours':1}
+            offer=child.proposal([unit,second])
+            key='fixture-key'
+            parent.approve(parent_offer,digest(parent_offer),key)
+            for change in (dict(project='other'),dict(provider_project='other'),dict(purpose='development'),
+                           dict(gemini_inputs=['secret']),
+                           dict(operations={'model':[{**unit,'model':'other'}]}),
+                           dict(operations={'model':[{**unit,'endpoint':'https://elsewhere.test'}]}),
+                           dict(operations={'model':[{**unit,'data_types':['private']}]}),
+                           dict(operations={'model':[{**unit,'max_cost_usd':1}]})):
+                with self.assertRaisesRegex(CompanyError,'owner_policy_scope_changed'):
+                    parent.delegate(child,offer,{**scope,**change},key)
+            with self.assertRaisesRegex(CompanyError,'owner_policy_scope_changed'):
+                parent.delegate(child,child.proposal([{**unit,'endpoint':'https://elsewhere.test'}]),scope,key)
+            parent.delegate(child,offer,scope,key)
+            self.assertEqual(child.active(key)['expires_at'],parent.active(key)['expires_at'])
+            with self.assertRaisesRegex(CompanyError,'owner_policy_key_changed'):
+                child.active('another-key')
+            with patch('owner_operating_policy.now',return_value='2099-01-01T00:00:00+09:00'):
+                with self.assertRaisesRegex(CompanyError,'owner_policy_expired'):
+                    child.active(key)
+            first=child.reserve(key,unit,digest('first'))
+            child.finish(first,'completed')
+            with self.assertRaisesRegex(CompanyError,'owner_policy_replay'):
+                child.reserve(key,second,digest('first'))
+
+            def revoked_before_send(_proof, check):
+                parent.revoke()
+                check()
+
+            with self.assertRaisesRegex(CompanyError,'owner_policy_revoked'):
+                delegated_call(child,key,second,digest('second'),revoked_before_send)
+            self.assertEqual(child.attempts()['report']['result']['status'],'failed_or_uncertain')
+            with self.assertRaisesRegex(CompanyError,'owner_policy_revoked'):
+                child.reserve(key,second,digest('third'))
+            record=child.root/'policy.json'
+            import json
+            doc=json.loads(record.read_text())
+            doc['record']['delegation']['issued_by']='owner'
+            record.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(CompanyError,'owner_policy_signature'):
+                child.active(key)

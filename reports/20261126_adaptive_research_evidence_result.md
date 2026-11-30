@@ -15,6 +15,12 @@
 | Gemini `gemini-3.5-flash-lite`, 제작 프로젝트 `gen-lang-client-0938732315`, `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent` | 조사 목표와 제약, 승인된 공개 검색어, 보존·신규 관측, 직원 조사 보고 |
 | YouTube Data API v3, `https://www.googleapis.com/youtube/v3/search` 및 `https://www.googleapis.com/youtube/v3/videos` | 승인 공개 검색어와 발견된 공개 영상 ID |
 
+## 2026-11-30 11:34 KST 승인 상태 확인
+
+- 컷룸을 직접 실행하고 실제 프로젝트의 보완 조사 승인 초안이 로컬 HTTP에서 정상 조회되는 것을 확인했다. 대화에서 Gemini와 YouTube Data API의 해당 범위에 대한 실제 외부 전송 승인을 받았다.
+- 승인 초안은 `available`이며, 컷룸의 신규 대표 서명과 업무·단계 예약, 신규 공급자 호출 및 실제 보고서는 각각 0건이다. 실제 AI 조사 실행은 컷룸 서명 저장과 유효성 확인 후 진행한다. 대화에서 받은 동일 범위의 전송 승인은 다시 요청할 필요가 없다.
+- 이번 갱신은 승인 상태 기록이다. 코드 변경과 회귀 테스트 재실행은 없었다.
+
 ## 이전 재개 기록
 
 2026-11-26 16:10 KST · 깨끗한 로컬 `main`을 `79eff20`으로 fast-forward했다. 개발 운영 종료 시각 16:00 KST가 지난 뒤 지시서를 확인했다. 지시서 6항에 따라 읽기 전용 현황 확인과 재개 기록만 수행했다. 신규 공급자 요청·예약·서명은 0건이며 코드와 테스트에는 변경이 없다.

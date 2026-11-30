@@ -32,14 +32,26 @@ def _match(versions, version, sha256):
     return report
 
 
-def portrait_script_spec(script, board, audio_mode):
-    spec=dict(tool=PORTRAIT_TOOL,width=720,height=1280,series='승인 대본 기술 시안',audio_mode=audio_mode,
-        palette=dict(background='#101728',surface='#1A2742',accent='#86C8F1',text='#FFFFFF'),
-        scenes=[dict(title=f'장면 {i}',subtitle=s['caption'],narration=s['narration'],seconds=s['end']-s['start'],
-                     graphic=dict(kind='target',labels=[f'장면 {i}']),camera='hold',transition='cut')
-                for i,s in enumerate(board['shots'],1)])
+def portrait_script_spec(script, board, audio_mode, *, storyboard=False):
+    scenes=[]
+    for i,shot in enumerate(board['shots'],1):
+        if storyboard:
+            from production_video import storyboard_lines
+            kind={'card':'conversation','demo':'workflow','detail':'comparison'}[shot['shot_type']]
+            title=shot['caption'].splitlines()[0]
+            labels=storyboard_lines(shot['screen'])
+            camera={'card':'hold','demo':'pan_right','detail':'push_in'}[shot['shot_type']]
+        else:
+            kind,title,labels,camera='target',f'장면 {i}',[f'장면 {i}'],'hold'
+        scenes.append(dict(title=title,subtitle=shot['caption'],narration=shot['narration'],
+                           seconds=shot['end']-shot['start'],graphic=dict(kind=kind,labels=labels),
+                           camera=camera,transition='cut'))
+    spec=dict(tool=PORTRAIT_TOOL,width=720,height=1280,
+              series='자체 제작 스토리보드 시안' if storyboard else '승인 대본 기술 시안',audio_mode=audio_mode,
+              palette=dict(background='#101728',surface='#1A2742',accent='#86C8F1',text='#FFFFFF'),scenes=scenes)
     require(validate_portrait(spec)==script['target_duration'],'representative_render_script_mismatch')
     return spec
+
 
 
 class RepresentativeVideoWorkflow:
@@ -501,7 +513,7 @@ class RepresentativeVideoWorkflow:
         require(parse(writer['content'])==plan['script'], 'representative_artifact_changed')
         board = parse(editor['content'])
         validate_script_editor(board,[writer])
-        return portrait_script_spec(plan['script'],board,audio_mode)
+        return portrait_script_spec(plan['script'],board,audio_mode,storyboard=bool(plan.get('research_handoff')))
 
     def produce(self, project_id, *, version, sha256, changes, palette=None, cameras=None, preview_audio=None,
                 imported=False, preview_revision=None):
@@ -575,7 +587,10 @@ class RepresentativeVideoWorkflow:
                 if imported:
                     receipt=render_imported(clip_job,speech,spec,folder)
                 else:
-                    receipt = render(spec, folder, speech=speech) if speech is not None else render(spec, folder)
+                    if preview_audio is not None and plan.get('research_handoff'):
+                        receipt=render(spec,folder,speech=speech,storyboard=True)
+                    else:
+                        receipt=render(spec,folder,speech=speech) if speech is not None else render(spec,folder)
                 require(receipt['input_hash'] == attempt['spec_sha256'], 'representative_render_receipt_mismatch')
                 feedback = flow['decisions'][-1] if flow['stage'] == 'video_revision' else None
                 report = _report(dict(plan_version=version, plan_sha256=sha256, changes=changes,

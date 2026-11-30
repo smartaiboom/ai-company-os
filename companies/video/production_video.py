@@ -153,6 +153,24 @@ def portrait_svg(spec,index):
 </svg>'''
 
 
+def storyboard_lines(value):
+    """Keep approved screen direction readable in the review canvas."""
+    value=' '.join(value.split())
+    result=[]
+    current=''
+    for char in value:
+        if units(current+char)>30:
+            result.append(current.strip())
+            current=''
+            if len(result)==3:
+                result[-1]=result[-1][:-1].rstrip()+'…'
+                return result
+        current+=char
+    if current.strip():
+        result.append(current.strip())
+    return result or ['화면 지시 확인 필요']
+
+
 def illustrated_portrait(spec, scene):
     palette=spec['palette']
     shapes={
@@ -167,9 +185,10 @@ def illustrated_portrait(spec, scene):
             f'{shapes[scene["graphic"]["kind"]]}</g></svg>')
 
 
-def render(spec,folder,*,speech=None,illustrated=False,caption_frames=None):
+def render(spec,folder,*,speech=None,illustrated=False,caption_frames=None,storyboard=False):
     portrait=spec['tool']==PORTRAIT_TOOL
-    require(not illustrated or portrait,'invalid_portrait_preview')
+    require(not (illustrated or storyboard) or portrait,'invalid_portrait_preview')
+    require(not (illustrated and storyboard),'invalid_portrait_preview')
     total=validate_portrait(spec) if portrait else validate(spec)
     font=portrait_font() if portrait else None
     require(not portrait or font is not None,'portrait_korean_font_missing')
@@ -208,7 +227,7 @@ def render(spec,folder,*,speech=None,illustrated=False,caption_frames=None):
         for i,scene in enumerate(spec['scenes']):
             svg=folder/f'source-{i:02}.svg';png=work/f'graphic-{i:02}.png'
             require(not svg.exists() and not svg.is_symlink(),'artifact_exists')
-            graphic=illustrated_portrait(spec,scene) if illustrated else portrait_svg(spec,i) if portrait else scene_svg(spec,scene,i)
+            graphic=illustrated_portrait(spec,scene) if illustrated or storyboard else portrait_svg(spec,i) if portrait else scene_svg(spec,scene,i)
             svg.write_text(graphic,encoding='utf-8')
             run_command(['ffmpeg','-nostdin','-v','error','-i',str(svg),'-frames:v','1','-threads','1',str(png)],stage='ffmpeg_segment')
             audio=['-an'];speech_duration=0
@@ -229,11 +248,18 @@ def render(spec,folder,*,speech=None,illustrated=False,caption_frames=None):
                     'pan_right':"z=1.04:x='min(on*0.18,iw-iw/zoom)':y='ih/2-ih/zoom/2'"}[scene['camera']]
             filters=f"zoompan={motion}:d=1:s={spec['width']}x{spec['height']}:fps=24"
             if portrait:
-                header=f'ILLUSTRATION / {i+1:02}' if illustrated else f'LOCAL STORYBOARD / {i+1:02}'
+                header='자체 제작 예시' if storyboard else (
+                    f'ILLUSTRATION / {i+1:02}' if illustrated else f'LOCAL STORYBOARD / {i+1:02}')
                 filters+=(f",drawtext=fontfile={font[0]}:text='{header}':"
                           "fontsize=32:fontcolor=white:x=48:y=72")
-                if illustrated:
-                    overlays=[(scene['title'],36,150,'')]
+                if illustrated or storyboard:
+                    overlays=[] if storyboard else [(scene['title'],36,150,'')]
+                    if storyboard:
+                        overlays.extend((line,32,155+index*45,'')
+                                        for index,line in enumerate(scene['subtitle'].splitlines()))
+                        filters+=",drawbox=x=42:y=735:w=636:h=160:color=0x191f32@0.92:t=fill"
+                        filters+=",drawbox=x=40:y=970:w=640:h=133:color=0x101728@0.96:t=fill"
+
                     overlays.extend((line,28,760+index*42,'')
                                     for index,line in enumerate(scene['graphic']['labels']))
                     enable=f":enable='lt(n,{visible_frames})'" if visible_frames is not None else ''
@@ -256,7 +282,8 @@ def render(spec,folder,*,speech=None,illustrated=False,caption_frames=None):
                          '-vf',filters,'-t',str(scene['seconds']),'-c:v','libx264','-threads','2','-pix_fmt','yuv420p',str(segment)],stage='ffmpeg_segment',cwd=work if portrait else None)
             frame=folder/f'keyframe-{i:02}.png'
             require(not frame.exists() and not frame.is_symlink(),'artifact_exists')
-            run_command(['ffmpeg','-nostdin','-v','error','-ss',str(scene['seconds']/2),'-i',str(segment),'-frames:v','1','-threads','1',str(frame)],stage='ffmpeg_decode')
+            review_at=min(scene['seconds']/2,caption_end/2) if storyboard else scene['seconds']/2
+            run_command(['ffmpeg','-nostdin','-v','error','-ss',str(review_at),'-i',str(segment),'-frames:v','1','-threads','1',str(frame)],stage='ffmpeg_decode')
             timeline.append({'scene_index':i,'start_seconds':offset,'end_seconds':offset+scene['seconds'],
                              'subtitle_start_seconds':offset,'subtitle_end_seconds':offset+caption_end,
                              'narration_duration_seconds':speech_duration,'graphic':scene['graphic']['kind'],
@@ -284,6 +311,8 @@ def render(spec,folder,*,speech=None,illustrated=False,caption_frames=None):
     if portrait:
         receipt.update(font_license=font[1],visual_scope='local_illustration_no_game_footage' if illustrated
                        else 'local_procedural_cards_no_game_footage')
+        if storyboard:
+            receipt['storyboard_profile']='approved_screen_direction_v1'
         if utterances:
             if caption_frames is None:
                 receipt['subtitle_sync']='measured_scene_audio'

@@ -878,7 +878,6 @@ function researchPanel(p) {
     review:'관리자가 조사 결과와 미확인 항목을 검토했습니다.',revoked:'조사 승인이 철회됐습니다.',
     expired:'조사 승인 유효 시간이 지났습니다.',contract_changed:'조사 계약이 바뀌었습니다. 기존 승인으로 실행할 수 없습니다.',stopped:'실패 또는 미확정 요청에서 조사를 중단했습니다.'};
   return `<section class="panel" id="cross-research"><h2>${r.general?'조사·기획 보고서':'웹·전문 자료 교차 조사'}</h2><p>${h(labels[r.status])}</p>
-    ${researchDelegationPanel(r.delegation,p.readonly)}
     ${r.diagnostics?.failure?.code==='research_new_evidence_required'?'<p>직원이 신규 수집 전에 종료를 요청해 보고서 제출을 차단했습니다.</p>':''}
     ${checkpoint?`<p>완료 단계 ${h(checkpoint.completed.join(', ')||'없음')} · 중단 단계 ${h(checkpoint.failed.join(', '))} · 보존 출처 ${h(checkpoint.sources)}건</p>
       ${checkpoint.response.http_status?`<p>HTTP ${h(checkpoint.response.http_status)} ${h(checkpoint.response.status||'')} · 모델 출력·청구 미확인</p>`:''}
@@ -1012,15 +1011,16 @@ function researchDelegationPanel(settings,readonly) {
   const labels={disabled:'미승인',active:'유효',revoked:'철회',owner_policy_expired:'만료',
     owner_policy_key_changed:'키 변경',research_search_disabled:'공급자 설정 확인 필요'};
   const policy=settings.policy;
-  return `<details class="subpanel"><summary>지속 조사 정책 · ${h(labels[settings.status]||settings.status)}</summary>
+  return `<section class="panel" aria-labelledby="research-delegation-heading"><h2 id="research-delegation-heading">지속 조사 정책 · ${h(labels[settings.status]||settings.status)}</h2>
     ${policy?`<p>버전 ${h(policy.proposal.binding.version)} · 용도 ${policy.proposal.delegation_scope.purpose==='development'?'개발 검증':'운영 조사'}
       · 대표 확인 ${h(time(policy.issued_at))} · 만료 ${h(time(policy.expires_at))}</p>
       <p>무료 전용 $0 · 발급 당시 서버 키에 결합 · 공급자 잔량과 청구 미확인</p>
       ${settings.revoked?`<p>철회 ${h(time(settings.revoked.at))}</p>`:''}
       <details><summary>승인된 목적지와 전송 데이터</summary><pre>${h(JSON.stringify(policy.proposal.delegation_scope,null,2))}</pre></details>`:''}
+    ${settings.status==='disabled'?'<p>승인된 범위의 후속 조사에서 업무별 수동 서명을 줄이는 프로젝트 정책입니다.</p>':''}
     ${readonly?'':settings.offer?'<button class="button secondary" data-action="research-delegation-approve">지속 조사 정책 검토·승인</button>':''}
     ${!readonly&&policy&&!settings.revoked&&settings.status!=='owner_policy_expired'?'<button class="button ghost" data-action="research-delegation-revoke">지속 조사 정책 철회</button>':''}
-  </details>`;
+  </section>`;
 }
 function researchCommand(action) {
   const p=detail, r=p.research;
@@ -1207,6 +1207,7 @@ function projectPage(p, chosen={}) {
       plan?.provenance==='offline_http_fixture' ? badge('오프라인 HTTP 검증','alert','amber') :
       badge(p.mission?.attempts.length?'모델 작업 결과 확인 중':'실제 모델 미실행','alert','amber')}</div>
   <h1>${h(p.goal)}</h1><p class="muted">${h(s[1])} · ${h(time(p.updated_at))}</p></section>
+  ${researchDelegationPanel(p.research?.delegation,p.readonly)}
   <section class="panel next-work" id="next-work" aria-labelledby="next-heading"></section>
   <nav class="stepper" aria-label="업무 단계">${steps.map(([label,symbol],i)=>`<div class="step ${i===stepIndex?'current':i<stepIndex?'done':''}" ${i===stepIndex?'aria-current="step"':''}>${icon(i<stepIndex?'check':symbol)}${label}</div>`).join('')}</nav>
   <div class="detail-grid"><div class="stack">${budgetSetupPanel(p)}${budgetPanel(p)}${researchPanel(p)}${alternativePanel(p)}${productionPanel(p)}${videoPanel(p,video)}${planPanel(p,plan,prior)}${experiencePanel(p)}</div>

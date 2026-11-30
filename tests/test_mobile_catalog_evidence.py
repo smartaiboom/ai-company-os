@@ -138,3 +138,26 @@ class MobileCatalogEvidenceTests(TestCase):
         finish={**tool,'tool':'finish','option':''}
         self.assertEqual(normalize_quality_selection(finish),finish)
         self.assertEqual(normalize_quality_selection({**tool,'unexpected':True}),{**tool,'unexpected':True})
+
+    def test_semantic_quality_contract_preserves_intent_and_rejects_unsafe_arguments(self):
+        from autonomous_company import CompanyError
+        from research_quality_loop import selection_contract
+        from role_json_schema import matches
+
+        schema,wire,normalize=selection_contract(['app_store_search','official_listing'],{'lead-id':'public'})
+        self.assertEqual(wire['required'],['action_id'])
+        selected=normalize(dict(action_id='app_store_search',keywords=['  Example','Game ']))
+        self.assertEqual(selected,dict(tool='app_store_search',option='Example Game'))
+        self.assertTrue(matches(selected,schema))
+        self.assertEqual(normalize(dict(action_id='listing:lead-id')),dict(tool='official_listing',option='lead-id'))
+        finish=normalize(dict(action_id='finish',stop_reason='manager_review',explanation='추가 검토가 필요합니다.'))
+        self.assertTrue(matches(finish,schema))
+        for value in (dict(action_id='youtube',keywords=['Example']),
+                      dict(action_id='app_store_search',keywords=['example.com']),
+                      dict(action_id='app_store_search',keywords=['\nExample']),
+                      dict(action_id='app_store_search',keywords=['Example'],stop_reason='manager_review'),
+                      dict(action_id='listing:unknown'),
+                      dict(action_id='listing:lead-id',keywords=['Another']),
+                      dict(action_id='finish')):
+            with self.subTest(value=value),self.assertRaises(CompanyError):
+                normalize(value)

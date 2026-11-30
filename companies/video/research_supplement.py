@@ -98,7 +98,12 @@ class SupplementWorker(ProductionManager):
         normalized=self.normalize(value) if self.normalize else value
         if normalized!=value:
             attempt=p['real_ai']['attempts'][-1]
-            attempt.update(received_response_hash=attempt['response_hash'],response_hash=digest(normalized))
+            before=attempt['response_hash']
+            after=digest(normalized)
+            attempt.update(received_response_hash=before,response_hash=after)
+            if rule:=self.contract.get('normalization_rule'):
+                attempt['decision_normalization']=dict(rule=rule,original=value,normalized=normalized,
+                                                       original_sha256=before,normalized_sha256=after)
         if not matches(normalized,self.contract['schema']):
             raise DecisionViolation('supplement_response_shape','supplement_worker_shape')
         return super()._accept_proposal(p,normalized,provider_name)

@@ -937,7 +937,9 @@ function researchPanel(p) {
         공식 모바일 목록 ${h(report.judgment.measured.criteria.official_mobile_distribution.observed)}건 ·
         독립 근거가 연결된 게임 ${h(report.judgment.measured.criteria.independent_mobile_comparison.observed)}개 ·
         한국 재생 가능·한국어 관련성 검색 표본이 연결된 게임 ${h(report.judgment.measured.criteria.korean_search_sample.observed)}개</p>`:''}
-      ${report.staff.claims.map(c=>`<p>${h(c.assessment==='unverified'?'미확인':'직원 해석')} · ${h(c.statement)}</p>`).join('')}
+      ${report.staff.claims.filter(c=>c.assessment!=='unverified').map(c=>`<p>직원 해석 · ${h(c.statement)}</p>`).join('')}
+      ${report.staff.claims.some(c=>c.assessment==='unverified')?`<details><summary>미확인 직원 주장 · 사실 판단에 사용하지 않음</summary>
+        ${report.staff.claims.filter(c=>c.assessment==='unverified').map(c=>`<p>${h(c.statement)}</p>`).join('')}</details>`:''}
       <table><thead><tr><th>후보</th><th>추천 근거</th><th>제안 길이</th><th>화면·권리</th><th>출처 ID</th></tr></thead>
       <tbody>${report.manager.topics.map(topic=>`<tr><td>${topic.game?`<strong>${h(topic.game)}</strong> · `:''}${h(topic.title)}</td>
         <td>${h(topic.rationale)}</td><td>${h(topic.length)}</td><td>${h(topic.visuals)} · 권리 미확인</td>

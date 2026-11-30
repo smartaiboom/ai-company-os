@@ -867,7 +867,7 @@ function researchSupervisionCommand(action, project) {
 function researchPanel(p) {
   const r=p.research;
   if (!r) return '';
-  const actions={available:['research-approve',r.checkpoint_report_only?'보고서 작성 범위 검토·승인':r.revision_branch?.route==='collect'?'추가 조사 범위 검토·승인':'조사 범위 검토·승인'],active:['research-run',r.general?(r.checkpoint_report_only?'승인된 보고서 작성 시작':r.revision_branch?.route==='collect'?'승인된 추가 조사 시작':r.version>1?'보고서 재작성 시작':'실제 조사 시작'):'웹·전문 자료 조사 실행']};
+  const actions={available:['research-approve',r.adaptive_evidence?'보완 조사 범위 검토·승인':r.checkpoint_report_only?'보고서 작성 범위 검토·승인':r.revision_branch?.route==='collect'?'추가 조사 범위 검토·승인':'조사 범위 검토·승인'],active:['research-run',r.general?(r.adaptive_evidence?'승인된 보완 조사 시작':r.checkpoint_report_only?'승인된 보고서 작성 시작':r.revision_branch?.route==='collect'?'승인된 추가 조사 시작':r.version>1?'보고서 재작성 시작':'실제 조사 시작'):'웹·전문 자료 조사 실행']};
   const action=actions[r.status];
   const exported=p.review_export;
   const checkpoint=r.continuation_state;
@@ -880,9 +880,10 @@ function researchPanel(p) {
     ${r.diagnostics?.failure?.code==='research_new_evidence_required'?'<p>직원이 신규 수집 전에 종료를 요청해 보고서 제출을 차단했습니다.</p>':''}
     ${checkpoint?`<p>완료 단계 ${h(checkpoint.completed.join(', ')||'없음')} · 중단 단계 ${h(checkpoint.failed.join(', '))} · 보존 출처 ${h(checkpoint.sources)}건</p>
       ${checkpoint.response.http_status?`<p>HTTP ${h(checkpoint.response.http_status)} ${h(checkpoint.response.status||'')} · 모델 출력·청구 미확인</p>`:''}
-      <p>${checkpoint.route==='hold'?'보류 기록을 저장했습니다.':checkpoint.can_development_contract?'응답 수신이 확인됐습니다. 개발 검증 승인 범위를 준비할 수 있습니다.':checkpoint.can_contract_repair?'응답 수신이 확인된 계약 오류입니다. 남은 한도 안에서 수정된 요청의 새 승인 범위를 준비할 수 있습니다.':checkpoint.can_report?'보존 자료로 직원 보고와 관리자 검토 범위를 준비할 수 있습니다.':checkpoint.can_collect?'미사용 조사 범위를 별도로 검토할 수 있습니다.':'현재 단계에서 외부 호출을 이어갈 수 없습니다.'} 기존 예약은 보존됩니다.</p>
+      <p>${checkpoint.route==='hold'?'보류 기록을 저장했습니다.':checkpoint.can_adaptive_evidence?'보존된 관측으로 신규 보완 조사 범위를 준비할 수 있습니다.':checkpoint.can_development_contract?'응답 수신이 확인됐습니다. 개발 검증 승인 범위를 준비할 수 있습니다.':checkpoint.can_contract_repair?'응답 수신이 확인된 계약 오류입니다. 남은 한도 안에서 수정된 요청의 새 승인 범위를 준비할 수 있습니다.':checkpoint.can_report?'보존 자료로 직원 보고와 관리자 검토 범위를 준비할 수 있습니다.':checkpoint.can_collect?'미사용 조사 범위를 별도로 검토할 수 있습니다.':'현재 단계에서 외부 호출을 이어갈 수 없습니다.'} 기존 예약은 보존됩니다.</p>
       ${checkpoint.observations.flatMap(o=>o.sources).map(ref=>`<p>${h(ref.title)} · ${sourceLink(ref.url)}</p>`).join('')}
       ${!p.readonly&&!checkpoint.route?`${checkpoint.can_collect?'<button class="button secondary" data-action="research-checkpoint-collect">보존 자료로 후속 조사 범위 준비</button>':''}
+        ${checkpoint.can_adaptive_evidence?'<button class="button secondary" data-action="research-checkpoint-adaptive_evidence">보완 조사 승인 범위 준비</button>':''}
         ${checkpoint.can_development_contract?'<button class="button secondary" data-action="research-checkpoint-development_contract">개발 검증 승인 범위 준비</button>':''}
         ${checkpoint.can_contract_repair?'<button class="button secondary" data-action="research-checkpoint-contract_repair">계약 수정 후 새 조사 승인 범위 준비</button>':''}
         ${checkpoint.can_report?'<button class="button secondary" data-action="research-checkpoint-report">보존 자료로 보고서 작성 범위 준비</button>':''}
@@ -941,8 +942,10 @@ function researchPanel(p) {
         ${Object.entries(report.game_evidence).map(([id,row])=>`<p>${h(row.game)} · 관측 ID ${h(id)} ·
           모바일 지원 ${sourceLink(row.platform_source)} · 영상에 쓰인 플랫폼 미확인</p>`).join('')}`:''}
       <details><summary>출처·관측 기록</summary>
-        ${report.staff.observations.filter(o=>o.query).map(o=>`<p>${h(o.query)} · ${h(o.sources.length)}건
-          · ${h(({no_results:'정상 빈 검색',duplicate_video_ids:'기존 영상 ID만 발견',metadata_ineligible:'적격 메타데이터 없음'})[o.reason]||'관측 완료')}</p>`).join('')}
+        ${report.staff.observations.map((o,i)=>({o,query:o.query||report.preserved_queries?.[i]})).filter(row=>row.query).map(({o,query})=>`<p>${h(query)} · ${h(o.sources.length)}건
+          · ${h(time(o.at))}${o.lookback_days?` · 최근 ${h(o.lookback_days)}일 · ${o.order==='viewCount'?'조회수순':'관련성순'}`:''}
+          · ${h(({no_results:'정상 빈 검색',duplicate_video_ids:'기존 영상 ID만 발견',metadata_ineligible:'적격 메타데이터 없음'})[o.reason]||(o.status==='empty'?'정상 빈 검색':'관측 완료'))}
+          ${o.sources.length?`· ${h(o.sources.map(ref=>ref.id).join(', '))}`:''}</p>`).join('')}
         ${report.staff.observations.flatMap(o=>o.sources).map(ref=>`<p>${h(ref.id)} · ${h(ref.title)} · ${h(ref.excerpt)}
         · 관측 ${h(ref.observed_at)} · 게시 ${h(ref.source_date||'미확인')} · ${sourceLink(ref.url)}</p>`).join('')||'<p>저장된 관측 없음</p>'}
       </details>
@@ -1056,7 +1059,7 @@ function researchCommand(action) {
   }
   if (action.startsWith('research-checkpoint-')) {
     const route=action.slice('research-checkpoint-'.length);
-    const title={collect:'후속 조사 범위 준비',development_contract:'개발 검증 승인 범위 준비',contract_repair:'계약 수정 후 새 조사 승인 범위 준비',report:'보존 자료 보고서 작성 범위 준비',hold:'보류 기록 저장'}[route];
+    const title={collect:'후속 조사 범위 준비',adaptive_evidence:'보완 조사 승인 범위 준비',development_contract:'개발 검증 승인 범위 준비',contract_repair:'계약 수정 후 새 조사 승인 범위 준비',report:'보존 자료 보고서 작성 범위 준비',hold:'보류 기록 저장'}[route];
     return modal(title,'<p>완료된 자료와 중단 상태를 로컬에 저장합니다. 외부 호출은 발생하지 않습니다.</p>',title,async ()=>{
       await api(detailApi(p)+'/research-checkpoint',{route});
       return {message:'조사 상태를 갱신했습니다.'};
@@ -1110,10 +1113,10 @@ function researchCommand(action) {
         project:r.work_scope.provider_project,providers:r.work_scope.allowed,gemini_inputs:r.work_scope.gemini_inputs,
         phases:r.work_scope.phases
       },null,2))}</pre></details>`:''}
-    ${development?`<p>프로젝트 · ${h(r.work_scope.binding.project)} · 공통 조사 응답과 공개 근거 검증</p>
-      <p>확인된 내부 계약 오류는 결정당 한 번만 수정된 요청으로 검증합니다. 공급자 장애·미확정 요청은 중단합니다.</p>
+    ${development?`<p>프로젝트 · ${h(r.work_scope.binding.project)} · ${r.adaptive_evidence?'보존 근거를 이어받는 공개 영상 표본 조사':'공통 조사 응답과 공개 근거 검증'}</p>
+      <p>${r.adaptive_evidence?'AI가 승인된 새 검색어를 선택하고 검색된 영상 ID의 공개 메타데이터를 확인합니다.':'확인된 내부 계약 오류는 결정당 한 번만 수정된 요청으로 검증합니다.'} 공급자 장애·미확정 요청은 중단합니다.</p>
       <details open><summary>공급자·모델·프로젝트·목적지·전송 데이터</summary>
-      <p>Gemini ${h(r.work_scope.provider_project)} · 기존 Tavily Researcher 및 YouTube Data API 키 연결</p>
+      <p>Gemini ${h(r.work_scope.provider_project)} · ${r.adaptive_evidence?'기존 YouTube Data API 키 연결':'기존 Tavily Researcher 및 YouTube Data API 키 연결'}</p>
       <pre>${h(JSON.stringify({providers:r.work_scope.allowed,gemini_inputs:r.work_scope.gemini_inputs},null,2))}</pre></details>`:''}
     ${proposal.youtube_quota?`<p>YouTube 업무 예산 · 검색 전용 버킷 ${h(proposal.youtube_quota.search_list)}회 ·
       영상 메타데이터 일반 버킷 ${h(proposal.youtube_quota.videos_list)}단위. 실제 잔량은 미확인입니다.</p>`:''}
@@ -1133,8 +1136,8 @@ function researchCommand(action) {
         review_hash:offer.review_hash
       },null,2))}</pre></details>`:''}
     <ul>${proposal.tool_options.map(t=>`<li>${h(t.name)} · ${h(Object.values(t.options).join(' / '))}</li>`).join('')}</ul>
-    <p>${r.checkpoint_report_only?'Google에 보존된 업무 범위·출처 발췌·조사 결과':'Tavily에 선택한 공개 검색어만, Google에 업무 범위·출처 발췌·조사 결과'}${recovery?'·규칙 코드와 이전 시도 참조':''}를 보냅니다.</p>
-    <label class="check"><input type="checkbox" name="confirmed" required>${r.checkpoint_report_only?'Google 무료 프로젝트와 잔여 한도 및 데이터 처리를 확인했습니다.':'Tavily Researcher 및 결제·종량제 비활성, Google 무료 프로젝트와 잔여 한도 및 두 제공처의 데이터 처리를 확인했습니다.'}${r.general&&proposal.max_youtube_requests?' YouTube 무료 한도와 공개 메타데이터 이용 조건도 확인했습니다.':''}</label>`:
+    <p>${r.adaptive_evidence?'Google에 조사 목표·조건, 보존 발췌와 조사 결과, YouTube에 승인 공개 검색어와 발견된 공개 영상 ID':r.checkpoint_report_only?'Google에 보존된 업무 범위·출처 발췌·조사 결과':'Tavily에 선택한 공개 검색어만, Google에 업무 범위·출처 발췌·조사 결과'}${recovery?'·규칙 코드와 이전 시도 참조':''}를 보냅니다.</p>
+    <label class="check"><input type="checkbox" name="confirmed" required>${r.adaptive_evidence?'Google과 YouTube의 데이터 처리 및 무료 전용 사용 범위를 확인했습니다.':r.checkpoint_report_only?'Google 무료 프로젝트와 잔여 한도 및 데이터 처리를 확인했습니다.':'Tavily Researcher 및 결제·종량제 비활성, Google 무료 프로젝트와 잔여 한도 및 두 제공처의 데이터 처리를 확인했습니다.'}${r.general&&proposal.max_youtube_requests&&!r.adaptive_evidence?' YouTube 무료 한도와 공개 메타데이터 이용 조건도 확인했습니다.':''}</label>`:
     action==='research-recovery-run'?'<p id="research-recovery-progress" role="status">승인한 범위에서 실행합니다.</p>':
       '<p>현재 서명 범위에 적용됩니다.</p>';
   modal(titles[action],fields,titles[action],async data=>{

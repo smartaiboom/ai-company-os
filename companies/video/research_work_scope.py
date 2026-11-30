@@ -57,10 +57,17 @@ def proposal(work,stage,*,budget=None):
 CORRECTABLE_RULES = ('option_not_allowed', 'mixed_tool_and_report')
 
 
-def development_proposal(work, stage):
+def development_proposal(work, stage, *, adaptive=False):
     standard = proposal(work, stage)
     units = [dict(id=kind,provider=kind,max_cost_usd=0) for kind in standard['allowed']]
     standard.pop('limits')
+    if adaptive:
+        return {**standard, 'units':units, 'mode':'development_scope',
+                'purpose':'verify_adaptive_research_from_preserved_evidence',
+                'phases':['approved_collection','staff_report','manager_review'],
+                'gemini_inputs':['project_goal','constraints','approved_public_queries','observed_evidence',
+                                 'staff_research_report'],
+                'account_evidence':'owner_attested_free_only_provider_status_unverified'}
     return {**standard, 'units':units, 'mode':'development_scope',
             'purpose':'verify_general_research_response_and_public_evidence',
             'gemini_inputs':[*standard['gemini_inputs'],'local_validation_rule_and_instruction'],

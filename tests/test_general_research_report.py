@@ -33,7 +33,10 @@ class GeneralResearchTests(TestCase):
             with self.subTest(failure=failure):
                 self.exercise_report(repair=True, development=True, failure=failure)
 
-    def exercise_report(self, *, repair=False, development=False, failure=None):
+    def test_adaptive_evidence_preserves_empty_search_and_submits_limited_report(self):
+        self.exercise_report(repair=True, development=True, adaptive=True)
+
+    def exercise_report(self, *, repair=False, development=False, failure=None, adaptive=False):
         with TemporaryDirectory() as temp:
             studio=Studio(Path(temp)/'studio')
             goal='모바일 게임 쇼츠 주제 3개와 조회수·길이 조사. 승인 후에도 대본과 영상 제작 금지.'
@@ -51,11 +54,18 @@ class GeneralResearchTests(TestCase):
             date=(datetime.fromisoformat(now())-timedelta(days=1)).isoformat()
             def youtube(request,timeout):
                 if '/search?' in request.full_url:
+                    if adaptive:
+                        from urllib.parse import parse_qs, urlsplit
+                        query = parse_qs(urlsplit(request.full_url).query)['q'][0]
+                        searches.append(query)
+                        if len(searches) in (1, 2):
+                            return Reply(dict(items=[]))
                     return Reply(dict(items=[dict(id=dict(videoId='abcdefghijk'))]))
                 self.assertIn('/videos?',request.full_url)
                 return Reply(dict(items=[dict(id='abcdefghijk',snippet=dict(title='게임 예시',publishedAt=date,
                     categoryId='20'),contentDetails=dict(duration='PT23S'),statistics=dict(viewCount='1234'))]))
             payloads=[]
+            searches=[]
             def model(request,timeout):
                 wire=json.loads(request.data)
                 context=json.loads(wire['contents'][0]['parts'][0]['text'])
@@ -68,7 +78,13 @@ class GeneralResearchTests(TestCase):
                 self.assertEqual(context['target'],goal)
                 if context['version']==2:
                     self.assertEqual(context['previous']['feedback'],'길이 선정 근거를 명확히 해 주세요.')
-                if context['goal']=='Review video research':
+                if context.get('adaptive_evidence_report'):
+                    value=dict(action='hold',note='검증된 게임과 독립 근거 부족',topics=[])
+                elif adaptive and (tools := [tool for tool in context.get('tools',[])
+                                             if tool['name'].startswith('youtube_sample_')]):
+                    choice=tools[-1]
+                    value=dict(decision=dict(tool=choice['name'],option='sample',claims=[],feasibility=''))
+                elif context['goal']=='Review video research':
                     row=context['evidence']['observations'][0]['sources'][0]
                     value=dict(action='use_with_limits',note='공개 표본 관측이며 Shorts 여부는 미확인',
                         topics=[dict(title=f'주제 {i}',rationale='공개 표본을 참고한 기획 가설',
@@ -79,14 +95,16 @@ class GeneralResearchTests(TestCase):
                     self.assertIn('sample',options)
                     self.assertNotIn('',options)
                     # 'topic' is a valid key for web search, but not for YouTube.
-                    invalid=repair and (len(payloads)==1 or development and len(payloads)==2
+                    invalid=repair and (len(payloads)==1 or development and not adaptive and len(payloads)==2
                                         or failure=='repeated' and len(payloads)==3)
                     option='topic' if invalid else 'sample'
                     value=dict(decision=dict(tool='youtube_sample',option=option,claims=[],
                         feasibility='시연 후보는 후속 확인 필요' if development and not invalid else ''))
                 else:
                     value=dict(decision=dict(tool='finish',option='',feasibility='사용권은 별도 확인',
-                        claims=[dict(statement='확인된 표본 범위가 제한적입니다.',assessment='unverified',citations=[])]))
+                        claims=[dict(statement='확인된 표본 범위가 제한적입니다.',
+                            assessment='supported' if adaptive and not context.get('adaptive_sample') else 'unverified',
+                            citations=[])]))
                 return Reply(dict(candidates=[dict(finishReason='STOP',content=dict(role='model',
                     parts=[dict(text=json.dumps(value,ensure_ascii=False))]))],
                     usageMetadata=dict(promptTokenCount=20,candidatesTokenCount=20,totalTokenCount=40)))
@@ -153,6 +171,42 @@ class GeneralResearchTests(TestCase):
                         action('research-run')
                     self.assertEqual(ai.call_count,count)
                     yt.assert_not_called()
+                    return
+                if adaptive:
+                    with self.assertRaisesRegex(CompanyError,'research_evidence_invalid'):
+                        action('research-run')
+                    stopped=studio.detail('workspace',pid)['research']
+                    self.assertTrue(stopped['continuation_state']['can_adaptive_evidence'])
+                    observation=child.read('observation-0.json')
+                    self.assertEqual(observation['status'],'empty')
+                    ledger_before=(child.attempts(),new_work.attempts())
+                    draft=action('research-checkpoint',route='adaptive_evidence')
+                    self.assertEqual(draft['status'],'available')
+                    self.assertEqual(set(draft['work_scope']['allowed']),{'gemini','youtube'})
+                    self.assertEqual(len(searches),1)
+                    with self.assertRaisesRegex(CompanyError,'owner_policy_required'):
+                        action('research-run')
+                    with self.assertRaisesRegex(CompanyError,'owner_policy_scope_changed'):
+                        action('research-approve',confirmed=True,review_hash=prepared['review_hash'])
+                    action('research-approve',confirmed=True,review_hash=draft['review_hash'])
+                    with patch('owner_operating_policy.now',return_value='2099-01-01T00:00:00+09:00'):
+                        with self.assertRaisesRegex(CompanyError,'owner_policy_expired'):
+                            action('research-run')
+                    with patch.dict('os.environ',{'YOUTUBE_DATA_API_KEY':'different-key-123456'}):
+                        with self.assertRaisesRegex(CompanyError,'owner_policy_key_changed'):
+                            action('research-run')
+                    result=action('research-run')
+                    self.assertEqual(result['status'],'review')
+                    report=result['reports'][0]['report']
+                    self.assertEqual(report['manager']['topics'],[])
+                    self.assertEqual(report['staff']['observations'][0],observation)
+                    self.assertEqual(report['staff']['observations'][1]['reason'],'no_results')
+                    self.assertEqual(report['duration_sample'],[23])
+                    self.assertEqual(len(searches),1+len(draft['proposal']['tool_options']))
+                    self.assertEqual(len(set(searches)),len(searches))
+                    self.assertEqual(yt.call_count,len(searches)+1)
+                    self.assertEqual(len(set(payloads)),len(payloads))
+                    self.assertEqual((child.attempts(),new_work.attempts()),ledger_before)
                     return
                 v1=action('research-run')
                 if repair:

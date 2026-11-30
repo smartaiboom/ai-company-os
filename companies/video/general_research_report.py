@@ -93,7 +93,7 @@ def versions(workflow,project,*,through=None):
                         store=research_store(workflow.store.root,project,base)
         transition=store.read('continuation.json')
         while recovery := store.read('provider-recovery.json') or (
-                transition if transition and transition['route'] in ('collect','report','contract_repair','development_contract') else None):
+                transition if transition and transition['route'] in ('collect','report','contract_repair','development_contract','adaptive_evidence') else None):
             transition=recovery
             saved=transition['checkpoint']
             require(digest(saved)==transition['checkpoint_sha256'],'general_report_changed')
@@ -103,6 +103,9 @@ def versions(workflow,project,*,through=None):
                 base['continuation']['report_only']=True
             if transition['route'] in ('contract_repair','development_contract'):
                 base['continuation'][transition['route']]=True
+            if transition['route']=='adaptive_evidence':
+                base['continuation'].update(adaptive_evidence=True, excluded_queries=saved['adaptive_evidence']['queries'])
+                base['adaptive_sample']=True
             if transition['route']=='provider_recovery':
                 base['continuation']['provider_recovery']=transition['recovery']
             base.pop('work_anchor',None)
@@ -118,6 +121,8 @@ def versions(workflow,project,*,through=None):
         report=dict(version=version,staff=result,manager=review['decision'],at=review['at'],
                     provenance=review.get('provenance','provider_model_claim'),revision=base.get('previous'),
                     duration_sample=duration_sample(result['observations'],fresh_only=bool(base.get('adaptive_sample'))))
+        if base.get('continuation',{}).get('adaptive_evidence'):
+            report['preserved_queries']=base['continuation']['excluded_queries']
         if 'game_evidence' in review:
             report['game_evidence']=review['game_evidence']
         if 'judgment' in review:
@@ -242,7 +247,7 @@ def discovery_queries(base):
     mobile=bool(re.search(r'모바일|mobile',target,re.I))
     root='모바일 게임' if mobile else '게임'
     english='mobile gaming' if mobile else 'gaming'
-    known=[topic.get('game','').strip() for topic in base['previous']['manager']['topics']]
+    known=[topic.get('game','').strip() for topic in base.get('previous', {}).get('manager', {}).get('topics', [])]
     games=[name for name in known if name and name.lower() not in ('미확인','unknown')
            and len(name)<=36 and re.fullmatch(r"[\w .'-]+",name)]
     # Three requested candidates, with discovery, gameplay and Shorts-oriented perspectives.
@@ -301,7 +306,7 @@ def youtube_tool(query,key,*,variant=None,seen=None):
                     'api_metric','youtube_data_api',row['observed_at'],row['published_at']))
         diagnostic={}
         if variant is not None:
-            diagnostic=dict(query=query,requests=[{field:entry[field] for field in
+            diagnostic=dict(query=query,lookback_days=lookback,order=order,requests=[{field:entry[field] for field in
                 ('request_hash','http_status','response_sha256','finished_at')} for entry in receipt['attempts']],
                 rejected=sum(':' in row['id'] and row['status']!='metadata_verified'
                              for row in receipt['observations']))

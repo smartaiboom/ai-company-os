@@ -55,7 +55,10 @@ class CollaborationHandoffTests(TestCase):
     def test_cutroom_feedback_reuse(self):
         self.exercise_handoff('gemini',reuse=True)
 
-    def exercise_handoff(self,provider,*,reject=False,reuse=False,development=False):
+    def test_held_report_with_only_search_leads_supports_conditional_direction(self):
+        self.exercise_handoff('gemini',held_leads=True)
+
+    def exercise_handoff(self,provider,*,reject=False,reuse=False,development=False,held_leads=False):
         groq=provider=='groq'
         model,endpoint=(GROQ_MODEL,GROQ_ENDPOINT) if groq else (MODEL,ENDPOINT)
         root=Path(self.enterContext(TemporaryDirectory()))
@@ -97,7 +100,7 @@ class CollaborationHandoffTests(TestCase):
                         duration=60,notes='',key=str(uuid4())),expected=201)['id']
 
         row=evidence('https://example.org/public/tutorial','공개 자료 예시','제안 화면을 검증해야 합니다.',
-                     'public_page','fixture')
+                     'search_lead' if held_leads else 'public_page','fixture')
         result=research_report(dict(claims=[dict(statement='예시 제안',assessment='unverified',
             citations=[row['id']])],feasibility='제작 소스 권리 미확인'),[dict(sources=[row],tool='fixture',status='observed')])
         topic=dict(title='약속 안내 문자에 들어갈 조건',rationale='가상 자료',length='60초',
@@ -110,7 +113,7 @@ class CollaborationHandoffTests(TestCase):
             store.root.mkdir(mode=0o700)
             store.write('research-result.json',result)
             store.write('manager-review.json',dict(result_sha256=digest(result),at=now(),provenance='offline_fixture',
-                        decision=dict(action='hold',note='자료 한계',topics=[topic])))
+                        decision=dict(action='hold',note='자료 한계',topics=[] if held_leads else [topic])))
             return studio.detail('workspace',pid)['research']['reports'][-1]['report']
 
         pid=create(AUDIENCE)
@@ -120,13 +123,19 @@ class CollaborationHandoffTests(TestCase):
                 return http(f'/api/project/workspace/{pid}/{name}',body)
             return studio.action('workspace',pid,name,body)
         research=studio.detail('workspace',pid)['research']['reports'][-1]['report']
-        choice=dict(version=1,sha256=research['sha256'],candidate=0,direction='자체 화면으로 구성',
+        choice=dict(version=1,sha256=research['sha256'],candidate=None if held_leads else 0,direction='자체 화면으로 구성',
                     goal_changed=False,duration_seconds=60,confirm_limits=True)
         with self.assertRaisesRegex(CompanyError,'general_report_changed'):
             action('research-plan-handoff',{**choice,'sha256':'0'*64})
         prepared=action('research-plan-handoff',choice)
         self.assertEqual(prepared['research']['reports'][-1]['report']['manager']['action'],'hold')
-        self.assertEqual(prepared['collaboration']['handoff']['evidence_ids'],[row['id']])
+        handoff=prepared['collaboration']['handoff']
+        self.assertEqual(handoff['evidence_ids'],[row['id']])
+        self.assertTrue(handoff['conditional_concept'])
+        if held_leads:
+            self.assertEqual(handoff['evidence'],[])
+            self.assertEqual(handoff['search_leads'][0]['id'],row['id'])
+            self.assertNotIn('excerpt',handoff['search_leads'][0])
         with self.assertRaises(CompanyError):
             action('research-plan-handoff',choice)
 
@@ -262,6 +271,8 @@ class CollaborationHandoffTests(TestCase):
             self.assertEqual(first['provenance'],'offline_http_fixture')
             self.assertEqual(first['provider_identity'],dict(provider_id=provider,model=model,endpoint=endpoint))
             self.assertEqual(first['research_handoff']['report_sha256'],research['sha256'])
+            self.assertEqual(first['sources'],[] if held_leads else [dict(url=row['url'],
+                observed_at=row['observed_at'],claim=row['excerpt'],scope='public_page',rights='편집·게시 권리 미확인')])
             review=dict(stage='plan',version=1,sha256=first['sha256'],action='request_revision',
                         feedback='수정 화면을 명확하게 보여 주고 자막을 짧게 줄여 주세요.',changes_plan=False)
             if reuse:

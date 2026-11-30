@@ -172,7 +172,9 @@ function planPanel(p, plan, previous) {
   const script = plan.script;
   return `<section class="panel" id="plan-panel">
     <div class="panel-heading"><h2>${icon('script')} 기획·대본</h2>${versionSelect('plan',p.flow.plan_versions,plan)}</div>
-    <h3>${h(plan.topic)}</h3><p>${h(plan.summary)}</p>${plan.research_handoff?`<p>조사 v${h(plan.research_handoff.report_version)}에서 인계 · ${h(plan.research_handoff.direction||'대표 선택 후보')}</p>`:''}${facts([['목표 길이',script.target_duration+'초'],['첫 3초 후크',script.hook_0_3s],['시청자 문제',script.viewer_problem],['전달할 효용',script.payoff],['작성 출처',reportOrigin(plan)],['비용 한도',`$${plan.cost_limit_usd}`],['보고 시각',time(plan.reported_at)]])}
+    <h3>${h(plan.topic)}</h3>
+    ${plan.research_handoff?.conditional_concept?'<p><strong>조건부 창작 기획</strong> · 검증이 필요한 가설과 장면 예시입니다.</p>':''}
+    <p>${h(plan.summary)}</p>${plan.research_handoff?`<p>조사 v${h(plan.research_handoff.report_version)}에서 인계 · ${h(plan.research_handoff.direction||'대표 선택 후보')}</p>`:''}${facts([['목표 길이',script.target_duration+'초'],['첫 3초 후크',script.hook_0_3s],['시청자 문제',script.viewer_problem],['전달할 효용',script.payoff],['작성 출처',reportOrigin(plan)],['비용 한도',`$${plan.cost_limit_usd}`],['보고 시각',time(plan.reported_at)]])}
     ${plan.research ? `<details class="subpanel" open><summary>조사 후보·선정 근거</summary>
       <p>${h(plan.research.selection_reason)}</p>
       ${plan.research.candidates.map(c=>`<p><strong>${h(c.topic)}</strong> · ${h(c.game ? c.game+' · ' : '')}${h(c.rationale)} · 쇼츠 성과 미검증${c.rights_plan ? ' · '+h(c.rights_plan) : ''}</p>`).join('')}
@@ -186,7 +188,9 @@ function planPanel(p, plan, previous) {
       ${badge(`${beat.start}–${beat.end}초`,beat.shot_type==='demo'?'film':'script')}<h3>${h(beat.caption)}</h3>
       <p>${h(beat.screen)}</p><p class="muted">${h(beat.source_ref)} · ${beat.source_status==='pending'?'소스 미확보':'로컬 예시'}</p></article>`).join('')}</div></details>
     <details class="subpanel" open><summary>조사 출처·권리·미확인 항목</summary>
-      ${plan.sources.length ? plan.sources.map(s=>`<p>${h(s.claim)} · ${h(s.observed_at)} · ${h(s.rights)} ${sourceLink(s.url)}</p>`).join('') : '<p class="muted">이 보고서에 등록된 외부 조사 출처가 없습니다.</p>'}
+      ${plan.sources.length ? plan.sources.map(s=>`<p>${s.scope?`${h(s.scope==='api_metric'?'API 측정':'직접 관측 원문')} · `:''}${h(s.claim)} · ${h(s.observed_at)} · ${h(s.rights)} ${sourceLink(s.url)}</p>`).join('') : '<p class="muted">이 보고서에 등록된 외부 조사 출처가 없습니다.</p>'}
+      ${plan.research_handoff?.search_leads?.length?`<p>미확인 검색 단서
+        ${plan.research_handoff.search_leads.map(row=>sourceLink(row.url)).join(' ')}</p>`:''}
       <p>${h(plan.risks)}</p>${script.unknowns.map(u=>`<p class="muted">${h(u)}</p>`).join('')}</details>
     ${plan.representative_feedback?`<details class="subpanel" open><summary>대표 피드백 반영·관리자 재기획</summary><p>${h(plan.representative_feedback)}</p><p>${h(plan.changes)}</p><pre>${h(JSON.stringify(plan.goal_reviews,null,2))}</pre></details>`:''}
     <details class="subpanel"><summary>스토리보드 · 이전 버전 비교</summary>${[plan,previous].filter(Boolean).map(v=>`<h3>기획 v${v.version}</h3>${(v.task_history||[]).filter(t=>t.role==='editor').map(t=>`<p>${t.versions.at(-1)?.source==='deterministic_system'?'시스템 투영':'편집 직원'}</p><pre>${h(t.versions.at(-1)?.content||'')}</pre>`).join('')}`).join('')}</details>
@@ -1122,7 +1126,7 @@ function researchCommand(action) {
   }
   if (action==='research-plan-handoff') {
     const report=r.reports.at(-1).report;
-    return modal('기획·대본 인계',`<label>후보 <select name="candidate">
+    return modal('기획·대본 인계',`${report.manager.action==='hold'?'<p>조사 보류 상태입니다. 입력하는 기획 방향은 조건부 창작 제안으로 검토합니다.</p>':''}<label>후보 <select name="candidate">
       <option value="">직접 방향 입력</option>${report.manager.topics.map((topic,i)=>`<option value="${i}">${h(topic.title)}</option>`).join('')}
       </select></label>
       <label>기획 방향·대본 요구<textarea name="direction" maxlength="1200"></textarea></label>

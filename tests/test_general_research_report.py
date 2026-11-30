@@ -84,7 +84,7 @@ class GeneralResearchTests(TestCase):
                 self.assertEqual(context['target'],goal)
                 if context['version']==2:
                     self.assertEqual(context['previous']['feedback'],'길이 선정 근거를 명확히 해 주세요.')
-                if context.get('adaptive_evidence_report'):
+                if context.get('limited_evidence_report'):
                     value=dict(action='hold',note='검증된 게임과 독립 근거 부족',topics=[])
                 elif adaptive and (tools := [tool for tool in context.get('tools',[])
                                              if tool['name'].startswith('youtube_sample_')]):

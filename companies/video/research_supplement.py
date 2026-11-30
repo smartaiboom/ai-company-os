@@ -533,6 +533,9 @@ def execute(store,base,prior,credential,gemini,search,proposal,*,provenance='pro
             'For reinvestigate, tools must contain at least one listed tool. For hold, alternative or ask_owner, tools must be []. '
             'Keep all three explanation fields nonempty and concise. Describe the gap, its impact, an assignment and measurable criteria. '
             'The owner has already approved the listed evidence collection scope and limits. '
+            'Official listing verification requires an observed App Store lead. If none exists, include web '
+            'in the assignment so staff can discover a lead using app_store_search before verifying it. '
+            'When videos exist but mobile distribution is missing, prioritize that prerequisite. '
             'When a gap can be investigated within that scope, decide whether to assign the work without asking for the same approval. '
             'Choose hold or ask_owner if a real blocker remains or the work requires authorization beyond this scope. '
             'Actions other than reinvestigate never dispatch staff. Keep the approved goal.')

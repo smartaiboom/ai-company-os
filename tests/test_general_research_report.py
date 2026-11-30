@@ -82,7 +82,7 @@ class GeneralResearchTests(TestCase):
                     from urllib.error import HTTPError
                     raise HTTPError(ENDPOINT,failure,'fixture',{},Reply(dict(error=dict(status='UNAVAILABLE'))))
                 self.assertEqual(context['target'],goal)
-                if context['version']==2:
+                if context['version']==2 and not context.get('development_rewrite'):
                     self.assertEqual(context['previous']['feedback'],'길이 선정 근거를 명확히 해 주세요.')
                 if context.get('limited_evidence_report'):
                     value=dict(action='hold',note='검증된 게임과 독립 근거 부족',topics=[])
@@ -116,7 +116,7 @@ class GeneralResearchTests(TestCase):
                     usageMetadata=dict(promptTokenCount=20,candidatesTokenCount=20,totalTokenCount=40)))
             from research_workflow import execute_research
             def simulated(*args,**kwargs):
-                return execute_research(*args,**kwargs,provenance='offline_fixture')
+                return execute_research(*args,**{**kwargs,'provenance':'offline_fixture'})
             with patch('research_workflow.execute_research',side_effect=simulated),patch.dict('os.environ',env),patch('socket.socket.connect',side_effect=AssertionError('no external network')),patch(
                 'socket.getaddrinfo',side_effect=AssertionError('no DNS')),patch('goal_dialogue_live.send_once',side_effect=model) as ai,patch(
                 'employee_web_research.send_once',side_effect=youtube) as yt:
@@ -225,9 +225,17 @@ class GeneralResearchTests(TestCase):
                     with self.assertRaisesRegex(CompanyError,'owner_policy_scope_changed'):
                         action('research-approve',confirmed=True,review_hash=prepared['review_hash'])
                     if delegate_adaptive:
-                        self.assertEqual(action('research-delegation-approve',confirmed=True,purpose='development',
-                            providers=['gemini','youtube'],valid_hours=24,
-                            review_hash=draft['delegation']['review_hash'])['status'],'delegated_ready')
+                        from research_delegation import GEMINI_INPUTS, candidate, credential, policy_store
+                        from autonomous_company import digest
+                        policy=policy_store(studio.workflow.store.root,pid)
+                        templates=candidate(studio.workflow,before)
+                        key=credential()
+                        legacy={**policy.proposal([{'id':'gemini','provider':'gemini','max_cost_usd':0}]),
+                                'delegation_scope':dict(project=pid,provider_project=draft['work_scope']['provider_project'],
+                                purpose='development',gemini_inputs=list(GEMINI_INPUTS),
+                                operations={kind:templates[kind] for kind in ('gemini','youtube')})}
+                        policy.approve(legacy,digest(legacy),key)
+                        self.assertEqual(studio.detail('workspace',pid)['research']['status'],'delegated_ready')
                     else:
                         action('research-approve',confirmed=True,review_hash=draft['review_hash'])
                         with patch('owner_operating_policy.now',return_value='2099-01-01T00:00:00+09:00'):
@@ -259,6 +267,29 @@ class GeneralResearchTests(TestCase):
                 self.assertEqual(len(report['manager']['topics']),3)
                 self.assertEqual(report['duration_sample'],[23])
                 self.assertEqual(report['provenance'],'offline_fixture')
+                if standing:
+                    from research_delegation import REWRITE_PURPOSE
+                    from autonomous_company import digest
+                    from research_workflow import research_store
+                    development_scope=v1['development_delegation']
+                    dev_parent=policy_store(studio.workflow.store.root,pid,purpose='development')
+                    operation_parent=policy_store(studio.workflow.store.root,pid)
+                    operation_policy=operation_parent.read('policy.json')
+                    body=dict(report_sha256=report['sha256'],feedback='검증용으로 표본 범위와 한계를 요약해 주세요.')
+                    with self.assertRaisesRegex(CompanyError,'owner_policy_required'):
+                        action('research-development-rewrite',**body)
+                    action('research-delegation-approve',confirmed=True,purpose='development',providers=['gemini'],
+                           capabilities=[REWRITE_PURPOSE],valid_hours=12,review_hash=development_scope['review_hash'])
+                    self.assertEqual(action('research-development-rewrite',**body)['reports'][0]['report'],report)
+                    artifact=research_store(studio.workflow.store.root,before,dict(
+                        development_rewrite=REWRITE_PURPOSE,prior_report_sha256=report['sha256']))
+                    self.assertEqual(artifact.read('policy.json')['delegation']['parent_sha256'],digest(dev_parent.read('policy.json')))
+                    self.assertEqual(artifact.read('manager-review.json')['provenance'],'offline_fixture')
+                    self.assertEqual(artifact.read('research-result.json')['observations'],report['staff']['observations'])
+                    self.assertFalse(first_stage.read('owner-review.json'))
+                    action('research-delegation-revoke',purpose='development')
+                    self.assertEqual(operation_parent.read('policy.json'),operation_policy)
+                    self.assertFalse(operation_parent.read('revoked.json'))
                 if development:
                     self.assertEqual(len(set(payloads)),5)
                     charges=new_work.attempts()
@@ -313,7 +344,7 @@ class GeneralResearchTests(TestCase):
                     studio.action('workspace',pid,'production-render',{})
                 self.assertEqual(studio.project('workspace',pid),before)
                 self.assertEqual(yt.call_count,2)
-                self.assertEqual(ai.call_count,6 if repair else 5)
+                self.assertEqual(ai.call_count,7 if standing else 6 if repair else 5)
 
     def test_provider_failure_continuation_uses_only_new_work(self):
         from urllib.error import HTTPError

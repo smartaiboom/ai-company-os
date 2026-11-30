@@ -77,18 +77,27 @@ class OwnerOperatingPolicy:
 
     def covers(self, grant, child, scope):
         allowed=grant['proposal'].get('delegation_scope',{})
+        task=scope.get('task_purpose')
+        permitted=allowed.get('capability_operations',{}).get(task,{}) if allowed.get('capabilities') else allowed.get('operations',{})
         return (not grant.get('delegation') and bool(allowed)
                 and child.binding.get('project')==self.binding.get('project')==allowed['project']==scope['project']
                 and scope['provider_project']==allowed['provider_project']
                 and scope['purpose']==allowed['purpose']
                 and set(scope['gemini_inputs'])<=set(allowed['gemini_inputs'])
+                and (not allowed.get('capabilities') or scope.get('task_purpose') in allowed['capabilities'])
                 and bool(scope['operations'])
-                and all(rows and all(row in allowed['operations'].get(kind,[]) for row in rows)
+                and all(rows and all(row in permitted.get(kind,[]) for row in rows)
                         for kind,rows in scope['operations'].items()))
 
     @staticmethod
     def _covers_proposal(proposal, scope):
         operations=scope['operations']
+        if scope.get('task_purpose') and (proposal.get('purpose')!=scope['task_purpose']
+                or proposal.get('provider_project')!=scope['provider_project']
+                or sorted({name for unit in proposal['units'] if unit.get('method')=='POST'
+                           and unit['endpoint'] in {row['endpoint'] for row in operations.get('gemini',[])}
+                           for name in unit['data_types']})!=sorted(scope['gemini_inputs'])):
+            return False
         if 'allowed' in proposal:
             # Work reservations count provider usage. The adapter checks the concrete operation.
             return (proposal['allowed']==operations and proposal.get('provider_project')==scope['provider_project']

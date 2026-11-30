@@ -24,7 +24,7 @@ STATIC = {'/': ('index.html', 'text/html'), '/studio.css': ('studio.css', 'text/
 MISSION_ACTIONS = ('mission-connect-web', 'mission-prepare', 'mission-consent', 'mission-run', 'mission-report')
 from research_delegation import ACTIONS as RESEARCH_DELEGATION_ACTIONS
 
-RESEARCH_ACTIONS = RESEARCH_DELEGATION_ACTIONS + ('research-plan-handoff', 'research-quality-approve', 'research-quality-run', 'research-quality-resume', 'research-quality-revoke', 'research-supplement-approve', 'research-supplement-repair-approve', 'research-supplement-continuation-approve','research-supplement-contract-run', 'research-supplement-resume-run', 'research-supplement-run', 'research-supplement-revoke', 'research-supplement-close', 'research-approve', 'research-run', 'research-revoke', 'research-report-review', 'research-checkpoint',
+RESEARCH_ACTIONS = RESEARCH_DELEGATION_ACTIONS + ('research-development-rewrite', 'research-plan-handoff', 'research-quality-approve', 'research-quality-run', 'research-quality-resume', 'research-quality-revoke', 'research-supplement-approve', 'research-supplement-repair-approve', 'research-supplement-continuation-approve','research-supplement-contract-run', 'research-supplement-resume-run', 'research-supplement-run', 'research-supplement-revoke', 'research-supplement-close', 'research-approve', 'research-run', 'research-revoke', 'research-report-review', 'research-checkpoint',
                     'research-recovery-approve', 'research-recovery-run', 'research-recovery-revoke',
                     'research-replan-approve', 'research-replan-run', 'research-replan-revoke',
                     'research-reinvestigate-approve', 'research-reinvestigate-run', 'research-reinvestigate-revoke',

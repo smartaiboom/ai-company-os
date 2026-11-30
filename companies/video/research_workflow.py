@@ -799,9 +799,11 @@ def status(workflow,project):
     if base.get('mode'):
         from general_research_report import versions
         _,quality_parent,history=versions(workflow,project)
-        from research_delegation import settings
+        from research_delegation import settings, unconnected_inventory
         general=dict(general=True,reports=history,version=base['version'],
-                     delegation=settings(workflow,project,configured=general_ready()))
+                     delegation=settings(workflow,project,configured=general_ready()),
+                     development_delegation=settings(workflow,project,configured=general_ready(),purpose='development'),
+                     unconnected_delegation=unconnected_inventory())
         if history and history[-1]['decision'] is None:
             from research_quality_loop import candidate as quality_candidate, status as quality_status
             latest=history[-1]['report']
@@ -1138,6 +1140,9 @@ def action(workflow,pid,name,body):
             require(base.get('mode'),'research_scope_invalid')
             return configure(workflow,project,name,body)
         if base.get('mode'):
+            if name=='research-development-rewrite':
+                from research_delegation import development_rewrite
+                return development_rewrite(workflow,project,body)
             from general_research_report import review as owner_review
             from research_quality_loop import ACTIONS as QUALITY_ACTIONS
             if name in QUALITY_ACTIONS:

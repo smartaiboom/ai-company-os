@@ -1015,38 +1015,48 @@ function researchDelegationPanel(settings,readonly) {
   const labels={disabled:'미승인',active:'유효',revoked:'철회',owner_policy_expired:'만료',
     owner_policy_key_changed:'키 변경',research_search_disabled:'공급자 설정 확인 필요'};
   const policy=settings.policy;
-  return `<section class="panel" aria-labelledby="research-delegation-heading"><h2 id="research-delegation-heading">지속 조사 정책 · ${h(labels[settings.status]||settings.status)}</h2>
+  const development=settings.purpose==='development';
+  const suffix=development?'-development':'';
+  return `<div class="subpanel"><h3>${development?'개발 검증':'운영 조사'} · ${h(labels[settings.status]||settings.status)}</h3>
     ${policy?`<p>버전 ${h(policy.proposal.binding.version)} · 용도 ${policy.proposal.delegation_scope.purpose==='development'?'개발 검증':'운영 조사'}
       · 대표 확인 ${h(time(policy.issued_at))} · 만료 ${h(time(policy.expires_at))}</p>
       <p>무료 전용 $0 · 발급 당시 서버 키에 결합 · 공급자 잔량과 청구 미확인</p>
       ${settings.revoked?`<p>철회 ${h(time(settings.revoked.at))}</p>`:''}
       <details><summary>승인된 목적지와 전송 데이터</summary><pre>${h(JSON.stringify(policy.proposal.delegation_scope,null,2))}</pre></details>`:''}
     ${settings.status==='disabled'?'<p>승인된 범위의 후속 조사에서 업무별 수동 서명을 줄이는 프로젝트 정책입니다.</p>':''}
-    ${readonly?'':settings.offer?'<button class="button secondary" data-action="research-delegation-approve">지속 조사 정책 검토·승인</button>':''}
-    ${!readonly&&policy&&!settings.revoked&&settings.status!=='owner_policy_expired'?'<button class="button ghost" data-action="research-delegation-revoke">지속 조사 정책 철회</button>':''}
-  </section>`;
+    ${readonly?'':settings.offer?`<button class="button secondary" data-action="research-delegation-approve${suffix}">${development?'지속 개발 정책':'지속 운영 정책'} 검토·승인</button>`:''}
+    ${!readonly&&policy&&!settings.revoked&&settings.status!=='owner_policy_expired'?`<button class="button ghost" data-action="research-delegation-revoke${suffix}">이 정책 철회</button>`:''}
+  </div>`;
 }
 function researchCommand(action) {
   const p=detail, r=p.research;
   if (action.startsWith('research-delegation-')) {
-    const settings=r.delegation;
-    const approve=action==='research-delegation-approve';
-    const title=approve?'지속 조사 정책 승인':'지속 조사 정책 철회';
-    const providers={gemini:'Gemini',youtube:'YouTube Data API',tavily:'Tavily Researcher'};
+    const development=action.endsWith('-development');
+    const settings=development?r.development_delegation:r.delegation;
+    const endpoint=development?action.replace(/-development$/,''):action;
+    const approve=endpoint==='research-delegation-approve';
+    const title=`${development?'지속 개발 정책':'지속 운영 정책'} ${approve?'승인':'철회'}`;
+    const providers={gemini:'Gemini',youtube:'YouTube Data API',tavily:'Tavily Researcher',apple:'Apple App Store'};
+    const capabilities={development_research_quality_loop_v1:'관리자 품질 검증', research_improvement:'전문 보완 조사',
+      development_report_rewrite_v1:'격리 개발용 보고서 재작성'};
+    const selectedProviders=development?[...new Set(Object.values(settings.offer||{}).flatMap(scope=>Object.keys(scope)))]:Object.keys(settings.offer||{});
     const fields=approve?`<p>컷룸 프로젝트 ${h(p.id)} · Gemini 제작 프로젝트 gen-lang-client-0938732315</p>
       <p>승인 당시 서버에 설정된 기존 키에 결합합니다. 무료 전용 $0이며 실제 공급자 잔량과 청구는 미확인입니다.</p>
-      <label>허용 목적<select name="purpose" required><option value="">선택</option>
-        <option value="operation">운영 조사·보고서 재작성</option><option value="development">승인된 보완 조사 개발 검증</option></select></label>
       <label>유효 기간(시간, 1~720)<input name="valid_hours" type="number" min="1" max="720" required></label>
-      <p>Gemini 전송 데이터 · ${h(settings.gemini_inputs.join(', '))}</p>
-      ${Object.entries(settings.offer).map(([kind,rows])=>`<label class="check"><input type="checkbox" name="providers" value="${h(kind)}">${h(providers[kind])}</label>
-        <details><summary>${h(providers[kind])} 모델·목적지·데이터·공개 질의</summary><pre>${h(JSON.stringify(rows,null,2))}</pre></details>`).join('')}
+      ${development?Object.entries(settings.offer).map(([task,scope])=>`<label class="check">
+        <input type="checkbox" name="capabilities" value="${h(task)}">${h(capabilities[task])}</label>
+        <details><summary>이 작업의 목적지·HTTP 작업·데이터</summary><pre>${h(JSON.stringify(scope,null,2))}</pre></details>`).join(''):
+        `<p>Gemini 전송 데이터 · ${h(settings.gemini_inputs.join(', '))}</p>
+        ${Object.entries(settings.offer).map(([kind,rows])=>`<details><summary>${h(providers[kind])} 목적지·데이터·공개 질의</summary>
+          <pre>${h(JSON.stringify(rows,null,2))}</pre></details>`).join('')}`}
+      ${selectedProviders.map(kind=>`<label class="check"><input type="checkbox" name="providers" value="${h(kind)}">${h(providers[kind])}</label>`).join('')}
       <label class="check"><input type="checkbox" name="confirmed" required>선택한 공급자의 무료 전용 조건과 데이터 처리를 확인하고, 이 프로젝트의 해당 범위 외부 전송을 위임합니다.</label>`:
       '<p>이 정책에 연결된 조사에서 새 외부 요청을 차단합니다. 기존 승인·호출 기록과 보고서는 보존합니다.</p>';
     return modal(title,fields,title,async data=>{
       const body=approve?{review_hash:settings.review_hash,confirmed:data.has('confirmed'),
-        purpose:data.get('purpose'),valid_hours:Number(data.get('valid_hours')),providers:data.getAll('providers')}:{};
-      await api(detailApi(p)+'/'+action,body);
+        purpose:settings.purpose,valid_hours:Number(data.get('valid_hours')),providers:data.getAll('providers'),
+        ...(development?{capabilities:data.getAll('capabilities')}:{})}:{purpose:settings.purpose};
+      await api(detailApi(p)+'/'+endpoint,body);
       return {message:approve?'지속 조사 정책을 저장했습니다.':'지속 조사 정책을 철회했습니다.'};
     });
   }
@@ -1211,7 +1221,14 @@ function projectPage(p, chosen={}) {
       plan?.provenance==='offline_http_fixture' ? badge('오프라인 HTTP 검증','alert','amber') :
       badge(p.mission?.attempts.length?'모델 작업 결과 확인 중':'실제 모델 미실행','alert','amber')}</div>
   <h1>${h(p.goal)}</h1><p class="muted">${h(s[1])} · ${h(time(p.updated_at))}</p></section>
-  ${researchDelegationPanel(p.research?.delegation,p.readonly)}
+  ${p.research?.delegation?`<section class="panel"><h2>지속 조사 정책</h2>
+    ${researchDelegationPanel(p.research.delegation,p.readonly)}
+    ${researchDelegationPanel(p.research.development_delegation,p.readonly)}
+    <details><summary>기획·대본·편집·제작 승인 경로</summary>
+      <p>아래 기능에는 기존 단계별 승인이 적용됩니다.</p>
+      ${(p.research.unconnected_delegation||[]).map(item=>`<details><summary>${h(item.task)} · 지속 위임 미연결</summary>
+        <pre>${h(JSON.stringify(item,null,2))}</pre></details>`).join('')}
+    </details></section>`:''}
   <section class="panel next-work" id="next-work" aria-labelledby="next-heading"></section>
   <nav class="stepper" aria-label="업무 단계">${steps.map(([label,symbol],i)=>`<div class="step ${i===stepIndex?'current':i<stepIndex?'done':''}" ${i===stepIndex?'aria-current="step"':''}>${icon(i<stepIndex?'check':symbol)}${label}</div>`).join('')}</nav>
   <div class="detail-grid"><div class="stack">${budgetSetupPanel(p)}${budgetPanel(p)}${researchPanel(p)}${alternativePanel(p)}${productionPanel(p)}${videoPanel(p,video)}${planPanel(p,plan,prior)}${experiencePanel(p)}</div>

@@ -279,6 +279,10 @@ def status(store,prior,credential,configured,*,repair=False,continuation=False,c
               scope_comparison=store.read('supplement-scope-comparison.json'),plan=store.read('supplement-plan.json'),outcome=store.read('supplement-outcome.json'),
               observations=[*observations,*(store.read(path.name) for path in sorted(store.root.glob('observation-*.json')))])
     if not grant:
+        if configured and not (repair or continuation or correction):
+            from research_delegation import explicit_methods, task_delegation
+            if task_delegation(store,explicit_methods(proposal),credential):
+                return dict(view,state='active',system_delegated=True)
         return {**view,'state':'available' if configured else 'setup_required','review_hash':digest(proposal)}
     from research_workflow import research_diagnostics
     ledger=store.attempts()
@@ -290,6 +294,9 @@ def status(store,prior,credential,configured,*,repair=False,continuation=False,c
     if view['outcome'] or ledger or resumed:
         return dict(view,state='complete' if store.read('manager-review.json') else 'stopped')
     try:
+        if grant.get('delegation'):
+            from research_delegation import explicit_methods
+            proposal=explicit_methods(proposal)
         require(grant['proposal']==proposal or correction and grant['proposal']['supplement_contract']==CORRECTED_CONTRACT,
                 'owner_policy_scope_changed')
         store.active(credential)
@@ -360,7 +367,16 @@ def dispatch(store,base,prior,credential,gemini,search,body,name):
                 'owner_policy_scope_changed')
     else:
         require(name=='research-supplement-run','research_scope_invalid')
+        if not receipt and not store.read('policy.json'):
+            from research_delegation import explicit_methods, task_delegation
+            delegated=explicit_methods(proposal)
+            if route:=task_delegation(store,delegated,credential):
+                parent,scope=route
+                parent.delegate(store,delegated,scope,credential)
     grant=store.active(credential)
+    if grant.get('delegation'):
+        from research_delegation import explicit_methods
+        proposal=explicit_methods(proposal)
     require(grant['proposal']==proposal,'owner_policy_scope_changed')
     require(not store.attempts() and not store.read('supplement-outcome.json'),'owner_policy_exhausted')
     return execute(store,base,prior,credential,gemini,search,proposal)

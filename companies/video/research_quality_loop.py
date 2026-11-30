@@ -201,6 +201,9 @@ def status(store, prior, configured, credential, previous_store=None):
     policy = store.read('policy.json')
     if not policy:
         if configured:
+            from research_delegation import explicit_methods, task_delegation
+            if task_delegation(store,explicit_methods(proposal),credential):
+                return dict(state='active',proposal=proposal,system_delegated=True)
             try:
                 if inherited:=followup_offer(store,prior,previous_store,credential):
                     scoped,expiry=inherited
@@ -222,7 +225,11 @@ def status(store, prior, configured, credential, previous_store=None):
                 recoverable=False
         return dict(view,state='complete' if store.read('manager-review.json') else 'stopped',recoverable=recoverable)
     try:
-        current=store.active(credential)['proposal']
+        grant=store.active(credential)
+        current=grant['proposal']
+        if grant.get('delegation'):
+            from research_delegation import explicit_methods
+            proposal=explicit_methods(proposal)
         expected=dict(proposal,followup_scope='same_project') if current.get('followup_scope') else proposal
         require(current==expected,'owner_policy_scope_changed')
     except CompanyError as exc:
@@ -277,14 +284,25 @@ def dispatch(store, base, prior, credential, gemini, search, name, body, previou
         except CompanyError as exc:
             store.write('quality-outcome.json',dict(reason=exc.code,at=now()))
             raise
-    if not store.read('policy.json') and (inherited:=followup_offer(store,prior,previous_store,credential)):
-        proposal,expiry=inherited
-        store.approve(proposal,digest(proposal),credential,expires_by=expiry)
-    else:
-        current=store.active(credential)['proposal']
-        if current.get('followup_scope'):
-            proposal={**proposal,'followup_scope':'same_project'}
-        require(current==proposal,'owner_policy_scope_changed')
+    require(name=='research-quality-run','research_scope_invalid')
+    from research_delegation import explicit_methods, task_delegation
+    if not store.read('policy.json'):
+        delegated=explicit_methods(proposal)
+        if route:=task_delegation(store,delegated,credential):
+            parent,scope=route
+            parent.delegate(store,delegated,scope,credential)
+        elif inherited:=followup_offer(store,prior,previous_store,credential):
+            inherited_proposal,expiry=inherited
+            store.approve(inherited_proposal,digest(inherited_proposal),credential,expires_by=expiry)
+    grant=store.active(credential)
+    current=grant['proposal']
+    if grant.get('delegation'):
+        proposal=explicit_methods(proposal)
+    if current.get('followup_scope'):
+        proposal={**proposal,'followup_scope':'same_project'}
+    if parent_hash:=current.get('development_parent_input_sha256'):
+        proposal={**proposal,'development_parent_input_sha256':parent_hash}
+    require(current==proposal,'owner_policy_scope_changed')
     require(not store.attempts() and not store.read('quality-start.json'),'owner_policy_exhausted')
     store.write('quality-start.json',dict(at=now(), prior_report_sha256=prior['sha256']))
     try:

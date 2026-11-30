@@ -34,17 +34,21 @@ def candidate(workflow, project, report, *, resume=False):
     base = dict(base_for(workflow, project), version=report['version']+1,
                 supplement_of=report['sha256'], quality_loop=PURPOSE)
     source = research_store(workflow.store.root, project, base)
-    if saved := quality_checkpoint(source,report):
+    current=base
+    while saved := quality_checkpoint(source,report):
         child_base = {**base,'quality_resume':dict(source_sha256=source.binding['input_sha256'],
                                                    checkpoint_sha256=digest(saved))}
         child = research_store(workflow.store.root,project,child_base)
-        if resume or child.read('policy.json'):
-            return child_base,child
-    return base,source
+        if not child.read('policy.json'):
+            return (child_base,child) if resume else (current,source)
+        current,source=child_base,child
+    return current,source
 
 
 def quality_checkpoint(source, prior):
-    return (selection_checkpoint(source,prior) or report_checkpoint(source,prior)
+    return (limited_delivery_checkpoint(source,prior) or collected_selection_checkpoint(source,prior)
+            or selection_checkpoint(source,prior)
+            or report_checkpoint(source,prior)
             or repeated_assignment_checkpoint(source,prior))
 
 
@@ -79,6 +83,95 @@ def selection_checkpoint(source, prior):
     return dict(kind='selection_contract',assignment=initial['decision'],approach=initial['approach'],
                 observations=[],ledger_sha256=digest(ledger),**proof)
 
+
+
+def collected_selection_checkpoint(source, prior):
+    """Carry forward exactly one verified App Store search after the first continuation."""
+    from research_workflow import linked_attempt, parent_store
+    from research_supplement import web_search_hash
+
+    grant=source.read('policy.json')
+    outcome=source.read('quality-outcome.json')
+    start=source.read('quality-start.json')
+    if (not grant or not grant.get('delegation') or not outcome or outcome['reason']!='judgment_stop_invalid'
+            or not start or start['prior_report_sha256']!=prior['sha256']
+            or source.read('research-result.json') or source.read('manager-review.json')
+            or list(source.root.glob('quality-round-*.json'))):
+        return None
+    proposal=grant['proposal']
+    parent_hash=proposal.get('resume_source_input_sha256')
+    if not parent_hash:
+        return None
+    parent=parent_store(source,{'source_sha256':parent_hash})
+    inherited=selection_checkpoint(parent,prior)
+    parent_grant=parent.read('policy.json')
+    if (not inherited or inherited['approach']['tool']!=APP_STORE_SEARCH
+            or proposal.get('report_checkpoint_sha256')!=digest(inherited)
+            or grant['delegation']['parent_sha256']!=parent_grant['delegation']['parent_sha256']):
+        return None
+    ledger=source.attempts()
+    if set(ledger)!={'model:1','web:2','model:3'} or any(
+            row['reservation']['policy_hash']!=digest(grant)
+            or not source.allows(proposal,row['reservation']['unit']) for row in ledger.values()):
+        return None
+    completed,search=(ledger[name] for name in ('model:1','web:2'))
+    if any((row['result'] or {}).get('status')!='completed' for row in (completed,search)):
+        return None
+    if {path.name for path in source.root.glob('quality-observation-*.json')}!={'quality-observation-0001.json'}:
+        return None
+    observed=source.read('quality-observation-0001.json')
+    if (observed['tool']!=APP_STORE_SEARCH or observed['status']!='observed' or not observed['sources']
+            or any(row['scope']!='search_lead' for row in observed['sources'])
+            or search['reservation']['payload_sha256']!=web_search_hash(APP_STORE_SEARCH,observed['option'])):
+        return None
+    accepted=linked_attempt(source,'model:1',completed)
+    rejected=linked_attempt(source,'model:3',ledger['model:3'])
+    proof=received_contract_stop(ledger['model:3'],rejected)
+    if (not accepted or accepted['status']!='completed'
+            or accepted['response_hash']!=digest(dict(tool=APP_STORE_SEARCH,option=observed['option']))
+            or not proof or rejected['reason']!='judgment_stop_invalid'
+            or (rejected['model'],rejected['endpoint'])!=(MODEL,ENDPOINT)
+            or not accepted['finished_at']<=search['reservation']['at']<=search['result']['at']
+                   <=observed['at']<=ledger['model:3']['reservation']['at']<=outcome['at']):
+        return None
+    return dict(kind='collected_selection_contract',assignment=inherited['assignment'],observations=[observed],
+                ledger_sha256=digest(ledger),ancestor_checkpoint_sha256=digest(inherited),**proof)
+
+
+def limited_delivery_checkpoint(source, prior):
+    """Abandon collection after a rejected query; use only the last authenticated observations."""
+    from research_workflow import linked_attempt, parent_store
+
+    grant=source.read('policy.json')
+    outcome=source.read('quality-outcome.json')
+    if (not grant or not grant.get('delegation') or not outcome or outcome['reason']!='research_step_invalid'
+            or source.read('research-result.json') or source.read('manager-review.json')
+            or list(source.root.glob('quality-observation-*.json'))):
+        return None
+    proposal=grant['proposal']
+    if not proposal.get('resume_source_input_sha256'):
+        return None
+    parent=parent_store(source,{'source_sha256':proposal['resume_source_input_sha256']})
+    preserved=collected_selection_checkpoint(parent,prior)
+    if (not preserved or proposal.get('report_checkpoint_sha256')!=digest(preserved)
+            or grant['delegation']['parent_sha256']!=parent.read('policy.json')['delegation']['parent_sha256']):
+        return None
+    ledger=source.attempts()
+    if set(ledger)!={'model:1'}:
+        return None
+    row=ledger['model:1']
+    attempt=linked_attempt(source,'model:1',row)
+    proof=received_contract_stop(row,attempt)
+    if (not proof or proof['rule']!='supplement_query_invalid_text'
+            or row['reservation']['policy_hash']!=digest(grant)
+            or not source.allows(proposal,row['reservation']['unit'])
+            or (attempt['model'],attempt['endpoint'])!=(MODEL,ENDPOINT)):
+        return None
+    return dict(kind='limited_delivery',observations=preserved['observations'],
+                assignment=dict(action='hold',tools=[],reason='수집 검색어가 입력 검증을 통과하지 못했습니다.',
+                                next_step='보존된 자료의 한계를 보고합니다.',
+                                success_criteria='검증된 관측과 미확인 항목을 구분합니다.'),
+                ledger_sha256=digest(ledger),preserved_checkpoint_sha256=digest(preserved),**proof)
 
 
 def repeated_assignment_checkpoint(source, prior):
@@ -310,15 +403,21 @@ def dispatch(store, base, prior, credential, gemini, search, name, body, previou
         if grant.get('delegation'):
             from research_delegation import explicit_methods
             expected=explicit_methods(expected)
+        if authorized.get('resume_source_input_sha256'):
+            expected.update(resume_source_input_sha256=authorized['resume_source_input_sha256'],
+                            report_checkpoint_sha256=authorized['report_checkpoint_sha256'])
         require(authorized==expected,'owner_policy_scope_changed')
         active_chain(parent,credential)
         derived={**authorized,'binding':store.binding,'resume_source_input_sha256':receipt['source_sha256'],
                  'report_checkpoint_sha256':receipt['checkpoint_sha256']}
+        if saved['kind']=='limited_delivery':
+            derived['units']=[unit for unit in derived['units'] if unit['id']=='model']
         if delegated:=grant.get('delegation'):
-            from research_delegation import policy_store
+            from research_delegation import policy_store, task_operations
             standing=policy_store(store.root.parent,store.binding['project'],
                                   delegated['parent_binding']['version'],purpose='development')
-            standing.delegate(store,derived,delegated['scope'],credential,
+            scope={**delegated['scope'],'operations':task_operations(derived['units'])}
+            standing.delegate(store,derived,scope,credential,
                               expected_parent=delegated['parent_sha256'],expires_by=grant['expires_at'])
         else:
             store.approve(derived,digest(derived),credential,expires_by=grant['expires_at'])
@@ -478,6 +577,7 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
     sequence = 0
     observations = list(prior['staff']['observations'])
     inherited = resume[1]['observations'] if resume else []
+    delivery_only=bool(resume and resume[1].get('kind')=='limited_delivery')
     observations.extend(inherited)
     from research_workflow import parent_store
     parent_hash=proposal.get('development_parent_input_sha256')
@@ -545,6 +645,8 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
         return evidence_progress(observations,verified) | {('korean_sample',game) for game in scoped_games(verified)}
 
     def tools_for(plan_tools):
+        if delivery_only:
+            return []
         tools=[tool for tool in plan_tools if tool!='official_listing' or candidates()]
         if 'web' in tools:
             tools.append(APP_STORE_SEARCH)
@@ -635,7 +737,7 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
     index=len(inherited)
     while plan['action']=='reinvestigate' or completed is None:
         round_number += 1
-        restoring=bool(resume and not repeat and resume[1].get('kind')!='selection_contract'
+        restoring=bool(resume and not repeat and resume[1].get('kind') not in ('selection_contract','collected_selection_contract')
                        and round_number==1)
         original=prior['staff']['observations'] if restoring else observations
         before_linked=verified_games(original,now(),previous)
@@ -661,7 +763,8 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
             choices=tools_for(plan['tools'])
             first=approach if len(observations)==observation_start else None
             context=dict(**common('Choose a next research action',choices),assignment=plan,
-                         required_first_action=first,used=sorted(used),prior_rounds=finished_rounds)
+                         required_first_action=first,used=sorted(used),prior_rounds=finished_rounds,
+                         **({'preserved_collection':len(inherited)} if inherited else {}))
 
             attempted=[dict(tool=row['tool'],status=row['status'],sources=len(row['sources']))
                        for row in observations[observation_start:]]
@@ -694,7 +797,9 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                            'For tool actions use stop_reason none and empty explanation. For finish, use empty option '
                            'and explain why to stop despite remaining criteria or tools. Use public words for search. '
                            'Choose official_listing by observed ID. Search leads and HTTP 200 cannot verify support. '
-                           'Use video search history to avoid concentrating on the same game family.',
+                           'Use video search history to avoid concentrating on the same game family. '
+                           'When official_candidates contains an unvisited relevant listing, prefer checking it '
+                           'over another search for the same game. Reuse preserved collection instead of resending it.',
                            validate_selection,normalize_quality_selection)
             kind,option=step['tool'],step['option']
             if kind=='finish':
@@ -751,7 +856,10 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
                           prior_linked_games=len({item['game'] for item in prior['game_evidence'].values()}),
                           recent_rounds_without_evidence_progress=idle_rounds)
         snapshot=review_context['measured_completion']
-        review_fields=dict(decision=PLAN_SCHEMA['properties']['decision'],facts=judgment_schema(snapshot),
+        decision_schema=PLAN_SCHEMA['properties']['decision']
+        if delivery_only:
+            decision_schema=obj(**{**decision_schema['properties'],'action':enum('hold')})
+        review_fields=dict(decision=decision_schema,facts=judgment_schema(snapshot),
                            approach=approach_schema(snapshot))
 
         def validate(value):
@@ -762,7 +870,11 @@ def execute(store, base, prior, credential, gemini, search, proposal, *, provena
             validate_manager(review,result,collection=True,diverse=True,verified=market_evidence,partial_hold=True)
             validate_plan_assignment({'decision':value['decision']})
             require(review['action']=='hold' or value['decision']['action']!='reinvestigate','research_scope_invalid')
+            if delivery_only:
+                require(review['action']=='hold' and value['decision']['action']=='hold','research_scope_invalid')
 
+        if delivery_only:
+            review_context['delivery_only']='Report the verified scope and gaps using preserved evidence. No tools remain.'
         review = model(review_context,obj(review=schema,**review_fields),
                        plan_guide+' In review, use hold for insufficient evidence and include only defensible '
                        'topics. Limited use needs exactly three separately verified games. Compare actual staff '
